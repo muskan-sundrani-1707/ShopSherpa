@@ -1,0 +1,334 @@
+
+from flask import Blueprint, request, jsonify
+from flask_jwt_extended import jwt_required, get_jwt_identity
+
+from app.models import db, User, Merchant, Product
+
+product_bp = Blueprint("product", __name__)
+
+
+# ---------------- ADD PRODUCT ----------------
+
+@product_bp.route("/", methods=["POST"])
+@jwt_required()
+def add_product():
+
+    user_id = int(get_jwt_identity())
+
+    user = db.session.get(User, user_id)
+
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user.id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+
+    required_fields = [
+        "name", "category", "price", "stock_quantity"
+    ]
+
+    missing = [
+        field for field in required_fields
+        if field not in data or data[field] in (None, "")
+    ]
+
+    if missing:
+        return jsonify({
+            "error": "Missing required fields",
+            "fields": missing
+        }), 400
+
+    name = data["name"]
+    category = data["category"]
+    price = data["price"]
+    stock = data["stock_quantity"]
+
+    if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "Invalid product name"}), 400
+
+    if not isinstance(category, str) or not category.strip():
+        return jsonify({"error": "Invalid category"}), 400
+
+    if type(price) not in (int, float) or price <= 0:
+        return jsonify({"error": "Price must be greater than zero"}), 400
+
+    if type(stock) is not int or stock < 0:
+        return jsonify({"error": "Stock must be a non-negative integer"}), 400
+
+    product = Product(
+        merchant_id=merchant.id,
+        name=name.strip(),
+        description=data.get("description"),
+        category=category.strip(),
+        price=price,
+        stock_quantity=stock,
+        image_url=data.get("image_url"),
+        status="active"
+    )
+
+    try:
+        db.session.add(product)
+        db.session.commit()
+
+        return jsonify({
+            "message": "Product added successfully",
+            "product_id": product.id,
+            "name": product.name,
+            "merchant_id": product.merchant_id
+        }), 201
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Could not add product"}), 500
+
+# ---------------- GET ALL PRODUCTS ----------------
+
+@product_bp.route("/", methods=["GET"])
+@jwt_required()
+def get_products():
+
+    user_id = int(get_jwt_identity())
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user_id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    products = Product.query.filter_by(
+        merchant_id=merchant.id
+    ).order_by(Product.created_at.desc()).all()
+
+    product_list = []
+
+    for product in products:
+        product_list.append({
+            "id": product.id,
+            "name": product.name,
+            "description": product.description,
+            "category": product.category,
+            "price": product.price,
+            "stock_quantity": product.stock_quantity,
+            "image_url": product.image_url,
+            "status": product.status,
+            "created_at": product.created_at.isoformat()
+        })
+
+    return jsonify({
+        "total_products": len(product_list),
+        "products": product_list
+    }), 200
+@product_bp.route("/<int:product_id>", methods=["PUT"])
+@jwt_required()
+def update_product(product_id):
+
+    user_id = int(get_jwt_identity())
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user_id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    product = Product.query.filter_by(
+        id=product_id,
+        merchant_id=merchant.id
+    ).first()
+
+    if not product:
+        return jsonify({"error": "Product not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+
+    if "name" in data:
+        if not isinstance(data["name"], str) or not data["name"].strip():
+            return jsonify({"error": "Invalid product name"}), 400
+        product.name = data["name"].strip()
+
+    if "description" in data:
+        product.description = data["description"]
+
+    if "category" in data:
+        if not isinstance(data["category"], str) or not data["category"].strip():
+            return jsonify({"error": "Invalid category"}), 400
+        product.category = data["category"].strip()
+
+    if "price" in data:
+        if type(data["price"]) not in (int, float) or data["price"] <= 0:
+            return jsonify({"error": "Invalid price"}), 400
+        product.price = data["price"]
+
+    if "stock_quantity" in data:
+        if type(data["stock_quantity"]) is not int or data["stock_quantity"] < 0:
+            return jsonify({"error": "Invalid stock quantity"}), 400
+        product.stock_quantity = data["stock_quantity"]
+
+    if "image_url" in data:
+        product.image_url = data["image_url"]
+
+    if "status" in data:
+        if data["status"] not in ["active", "inactive"]:
+            return jsonify({"error": "Invalid product status"}), 400
+        product.status = data["status"]
+
+    try:
+        db.session.commit()
+
+        return jsonify({
+            "message": "Product updated successfully",
+            "product_id": product.id,
+            "name": product.name,
+            "price": product.price,
+            "stock_quantity": product.stock_quantity,
+            "status": product.status
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Could not update product"}), 500
+@product_bp.route("/<int:product_id>", methods=["DELETE"])
+@jwt_required()
+def delete_product(product_id):
+
+    user_id = int(get_jwt_identity())
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user_id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    product = Product.query.filter_by(
+        id=product_id,
+        merchant_id=merchant.id
+    ).first()
+
+    if not product:
+        return jsonify({"error": "Product not found"}), 404
+
+    if product.status == "inactive":
+        return jsonify({"error": "Product is already inactive"}), 400
+
+    try:
+        product.status = "inactive"
+        db.session.commit()
+
+        return jsonify({
+            "message": "Product deactivated successfully",
+            "product_id": product.id,
+            "status": product.status
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({
+            "error": "Could not deactivate product"
+        }), 500
+# ---------------- CUSTOMER PRODUCT SEARCH ----------------
+
+@product_bp.route("/search", methods=["GET"])
+def search_products():
+
+    search_query = request.args.get("q", "").strip()
+    category = request.args.get("category", "").strip()
+    sort_by = request.args.get("sort", "newest").strip().lower()
+
+    try:
+        page = int(request.args.get("page", 1))
+        per_page = int(request.args.get("limit", 10))
+
+        if page < 1 or per_page < 1 or per_page > 50:
+            return jsonify({
+                "error": "Invalid page or limit"
+            }), 400
+
+    except ValueError:
+        return jsonify({
+            "error": "Page and limit must be integers"
+        }), 400
+
+    # Only active products from active merchants
+    query = Product.query.join(
+        Merchant,
+        Product.merchant_id == Merchant.id
+    ).filter(
+        Product.status == "active",
+        Merchant.status == "active"
+    )
+
+    # Search by product name or category
+    if search_query:
+        query = query.filter(
+            db.or_(
+                Product.name.ilike(f"%{search_query}%"),
+                Product.category.ilike(f"%{search_query}%")
+            )
+        )
+
+    # Filter by category
+    if category:
+        query = query.filter(
+            Product.category.ilike(category)
+        )
+
+    # Sorting
+    if sort_by == "price_asc":
+        query = query.order_by(Product.price.asc())
+
+    elif sort_by == "price_desc":
+        query = query.order_by(Product.price.desc())
+
+    elif sort_by == "name":
+        query = query.order_by(Product.name.asc())
+
+    elif sort_by == "newest":
+        query = query.order_by(Product.created_at.desc())
+
+    else:
+        return jsonify({
+            "error": "Invalid sort option",
+            "allowed_sort_options": [
+                "newest",
+                "price_asc",
+                "price_desc",
+                "name"
+            ]
+        }), 400
+
+    # Pagination
+    pagination = query.paginate(
+        page=page,
+        per_page=per_page,
+        error_out=False
+    )
+
+    product_list = []
+
+    for product in pagination.items:
+        product_list.append({
+            "id": product.id,
+            "name": product.name,
+            "description": product.description,
+            "category": product.category,
+            "price": product.price,
+            "stock_quantity": product.stock_quantity,
+            "image_url": product.image_url,
+            "merchant_id": product.merchant_id
+        })
+
+    return jsonify({
+        "message": "Products fetched successfully",
+        "total_products": pagination.total,
+        "total_pages": pagination.pages,
+        "current_page": page,
+        "products": product_list
+    }), 200
