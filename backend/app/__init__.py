@@ -22,6 +22,13 @@ def create_app():
     app.config["JWT_SECRET_KEY"] = os.getenv(
         "JWT_SECRET_KEY"
     )
+        # Gmail SMTP Configuration
+    app.config["MAIL_SERVER"] = "smtp.gmail.com"
+    app.config["MAIL_PORT"] = 587
+    app.config["MAIL_USE_TLS"] = True
+
+    app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
+    app.config["MAIL_APP_PASSWORD"] = os.getenv("MAIL_APP_PASSWORD")
 
     db.init_app(app)
 
@@ -68,6 +75,13 @@ def create_app():
     app.register_blueprint(
         admin_bp,
         url_prefix="/api/admin"
+    )
+        # Order Routes
+    from app.routes.order import order_bp
+
+    app.register_blueprint(
+        order_bp,
+        url_prefix="/api/orders"
     )
 
     # Delivery and Return Rules

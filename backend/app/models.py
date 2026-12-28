@@ -147,3 +147,100 @@ class FeedUpload(db.Model):
         server_default=db.func.now()
     )
 
+
+class Order(db.Model):
+    __tablename__ = "orders"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    customer_name = db.Column(db.String(150), nullable=False)
+    customer_email = db.Column(db.String(150), nullable=False)
+    customer_phone = db.Column(db.String(15), nullable=False)
+
+    delivery_address = db.Column(db.Text, nullable=False)
+    pin_code = db.Column(db.String(6), nullable=False)
+
+    total_amount = db.Column(db.Float, nullable=False)
+
+    status = db.Column(db.String(30), default="placed")
+
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.now()
+    )
+
+    items = db.relationship(
+        "OrderItem",
+        backref="order",
+        cascade="all, delete-orphan"
+    )
+
+
+class OrderItem(db.Model):
+    __tablename__ = "order_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    order_id = db.Column(
+        db.Integer,
+        db.ForeignKey("orders.id"),
+        nullable=False
+    )
+
+    product_id = db.Column(
+        db.Integer,
+        db.ForeignKey("products.id"),
+        nullable=False
+    )
+
+    merchant_id = db.Column(
+        db.Integer,
+        db.ForeignKey("merchants.id"),
+        nullable=False
+    )
+
+    product_name = db.Column(db.String(200), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)
+    unit_price = db.Column(db.Float, nullable=False)
+    subtotal = db.Column(db.Float, nullable=False)
+    status = db.Column(
+    db.String(30),
+    default="placed",
+    nullable=False
+)
+
+class CustomerOTP(db.Model):
+    __tablename__ = "customer_otps"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    email = db.Column(
+        db.String(150),
+        nullable=False,
+        index=True
+    )
+
+    otp_hash = db.Column(
+        db.String(255),
+        nullable=False
+    )
+
+    expires_at = db.Column(
+        db.DateTime,
+        nullable=False
+    )
+
+    attempts = db.Column(
+        db.Integer,
+        default=0
+    )
+
+    verified = db.Column(
+        db.Boolean,
+        default=False
+    )
+
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.now()
+    )

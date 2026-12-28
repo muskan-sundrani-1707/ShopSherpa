@@ -332,3 +332,46 @@ def search_products():
         "current_page": page,
         "products": product_list
     }), 200
+# ---------------- CUSTOMER PRODUCT DETAILS ----------------
+
+
+@product_bp.route("/<int:product_id>/details", methods=["GET"])
+def get_customer_product_details(product_id):
+
+    product = Product.query.join(
+        Merchant,
+        Product.merchant_id == Merchant.id
+    ).filter(
+        Product.id == product_id,
+        Product.status == "active",
+        Merchant.status == "active"
+    ).first()
+
+    if not product:
+        return jsonify({
+            "error": "Product not found or unavailable"
+        }), 404
+
+    merchant = Merchant.query.get(product.merchant_id)
+
+    return jsonify({
+        "message": "Product details fetched successfully",
+        "product": {
+            "id": product.id,
+            "name": product.name,
+            "description": product.description,
+            "category": product.category,
+            "price": product.price,
+            "stock_quantity": product.stock_quantity,
+            "image_url": product.image_url,
+            "merchant_id": product.merchant_id,
+
+            "store": {
+                "name": merchant.trade_name,
+                "address": merchant.address,
+                "pin_code": merchant.pin_code,
+                "support_email": merchant.support_email,
+                "support_phone": merchant.support_phone
+            }
+        }
+    }), 200

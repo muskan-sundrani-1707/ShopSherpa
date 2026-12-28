@@ -1,9 +1,16 @@
 
 import { useEffect, useState } from "react";
-import { Search, ShoppingBag, SlidersHorizontal } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import {
+    Search,
+    ShoppingBag,
+    SlidersHorizontal
+} from "lucide-react";
 import api from "../services/api";
 
 function CustomerSearch() {
+    const navigate = useNavigate();
+
     const [products, setProducts] = useState([]);
     const [search, setSearch] = useState("");
     const [category, setCategory] = useState("");
@@ -45,13 +52,33 @@ function CustomerSearch() {
         <div className="customer-search-page">
 
             <header className="customer-search-header">
-                <div>
-                    <h1>ShopSherpa</h1>
-                    <p>Find and compare products easily.</p>
-                </div>
+    <div>
+        <h1>ShopSherpa</h1>
+        <p>Find and compare products easily.</p>
+    </div>
 
-                <ShoppingBag size={28} />
-            </header>
+    <div style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "15px"
+    }}>
+
+        <button
+            onClick={() => navigate("/shop/orders")}
+            style={{
+                padding: "10px 18px",
+                borderRadius: "8px",
+                border: "1px solid #ddd",
+                cursor: "pointer"
+            }}
+        >
+            My Orders
+        </button>
+
+        <ShoppingBag size={28} />
+
+    </div>
+</header>
 
             <section className="customer-search-content">
 
@@ -132,6 +159,10 @@ function CustomerSearch() {
                                 <div
                                     className="customer-product-card"
                                     key={product.id}
+                                    onClick={() =>
+                                        navigate(`/shop/product/${product.id}`)
+                                    }
+                                    style={{ cursor: "pointer" }}
                                 >
                                     {product.image_url ? (
                                         <img
