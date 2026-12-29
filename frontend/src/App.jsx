@@ -20,7 +20,7 @@ import AdminDashboard from "./pages/AdminDashboard";
 import AllMerchants from "./pages/AllMerchants";
 import MerchantDetails from "./pages/MerchantDetails";
 import MyOrders from "./pages/MyOrders";
-
+import Orders from "./pages/Orders";
 function App() {
     return (
         <BrowserRouter>
@@ -29,6 +29,7 @@ function App() {
                 {/* Merchant Routes */}
                 <Route path="/" element={<Login />} />
                 <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/orders" element={<Orders />} />
                 <Route path="/products" element={<Products />} />
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/upload" element={<Upload />} />

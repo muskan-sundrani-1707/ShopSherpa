@@ -152,6 +152,15 @@ function Dashboard() {
                         <span>Products</span>
                     </div>
 
+                    {/* Manage Orders */}
+                    <div
+                        className="menu-item"
+                        onClick={() => navigate("/orders")}
+                    >
+                        <ShoppingBag size={20} />
+                        <span>Manage Orders</span>
+                    </div>
+
                     <div
                         className="menu-item"
                         onClick={() => navigate("/upload")}
@@ -332,6 +341,16 @@ function Dashboard() {
                             <Package size={28} />
                             <h3>Manage Products</h3>
                             <p>Add, edit and manage your products.</p>
+                        </div>
+
+                        <div
+                            className="action-card"
+                            onClick={() => navigate("/orders")}
+                            style={{ cursor: "pointer" }}
+                        >
+                            <ShoppingBag size={28} />
+                            <h3>Manage Orders</h3>
+                            <p>View customer orders and update order status.</p>
                         </div>
 
                         <div

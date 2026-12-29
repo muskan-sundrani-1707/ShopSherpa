@@ -16,7 +16,9 @@ from app.models import (
     Organization,
     Merchant,
     DeliveryRule,
-    ReturnRule
+    ReturnRule,
+    Order,
+    OrderItem
 )
 
 merchant_bp = Blueprint("merchant", __name__)
@@ -552,3 +554,102 @@ def submit_merchant_for_review():
         return jsonify({
             "error": "Unable to submit merchant for review"
         }), 500
+# ---------------- MERCHANT ORDERS ----------------
+
+@merchant_bp.route("/orders", methods=["GET"])
+@jwt_required()
+def get_merchant_orders():
+
+    user_id = int(get_jwt_identity())
+
+    user = db.session.get(User, user_id)
+
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user.id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    order_items = OrderItem.query.filter_by(
+        merchant_id=merchant.id
+    ).order_by(OrderItem.id.desc()).all()
+
+    orders = []
+
+    for item in order_items:
+
+        order = db.session.get(Order, item.order_id)
+
+        orders.append({
+            "order_item_id": item.id,
+            "order_id": order.id,
+            "customer_name": order.customer_name,
+            "customer_email": order.customer_email,
+            "product_name": item.product_name,
+            "quantity": item.quantity,
+            "subtotal": item.subtotal,
+            "status": item.status,
+            "created_at": order.created_at.isoformat() if order.created_at else None
+        })
+
+    return jsonify({
+        "orders": orders
+    }), 200
+# ---------------- UPDATE ORDER ITEM STATUS ----------------
+
+@merchant_bp.route("/orders/<int:item_id>/status", methods=["PUT"])
+@jwt_required()
+def update_order_item_status(item_id):
+
+    data = request.get_json(silent=True) or {}
+    new_status = data.get("status")
+
+    allowed_statuses = [
+        "confirmed",
+        "processing",
+        "shipped",
+        "out_for_delivery",
+        "delivered",
+        "cancelled"
+    ]
+
+    if new_status not in allowed_statuses:
+        return jsonify({
+            "error": "Invalid order status"
+        }), 400
+
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+
+    merchant = Merchant.query.filter_by(
+        owner_user_id=user.id
+    ).first()
+
+    if not merchant:
+        return jsonify({"error": "Merchant not found"}), 404
+
+    item = OrderItem.query.filter_by(
+        id=item_id,
+        merchant_id=merchant.id
+    ).first()
+
+    if not item:
+        return jsonify({
+            "error": "Order item not found"
+        }), 404
+
+    item.status = new_status
+    db.session.commit()
+
+    return jsonify({
+        "message": "Order status updated successfully",
+        "order_item_id": item.id,
+        "status": item.status
+    }), 200

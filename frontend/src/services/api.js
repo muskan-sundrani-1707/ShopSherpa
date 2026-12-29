@@ -8,11 +8,18 @@ const api = axios.create({
     }
 });
 
-// Automatically attach JWT token to requests
+// Automatically attach merchant JWT only when
+// the request does not already contain an Authorization token.
 api.interceptors.request.use((config) => {
+
     const token = localStorage.getItem("access_token");
 
-    if (token) {
+    // Preserve explicitly supplied customer verification token
+    const hasAuthorization =
+        config.headers?.Authorization ||
+        config.headers?.authorization;
+
+    if (token && !hasAuthorization) {
         config.headers.Authorization = `Bearer ${token}`;
     }
 

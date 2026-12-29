@@ -1,16 +1,21 @@
 
-from flask import Blueprint, request, jsonify
-from app.models import db, Order, OrderItem, Product, Merchant ,CustomerOTP
+from flask import Blueprint, request, jsonify, current_app
+from app.models import db, Order, OrderItem, Product, Merchant, CustomerOTP
+
 import os
 import secrets
 import hashlib
-
-from datetime import datetime, timedelta, timezone
-from flask import current_app
-from email.message import EmailMessage
 import smtplib
 
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+
 order_bp = Blueprint("order", __name__)
+
+
+# ---------------- SEND OTP EMAIL ----------------
 
 def send_otp_email(receiver_email, otp):
 
@@ -50,6 +55,9 @@ ShopSherpa Team
         server.login(sender_email, app_password)
         server.send_message(message)
 
+
+# ---------------- REQUEST ORDER OTP ----------------
+
 @order_bp.route("/request-otp", methods=["POST"])
 def request_order_otp():
 
@@ -67,10 +75,10 @@ def request_order_otp():
         customer_email=email
     ).first()
 
-    # Use a generic response to avoid revealing registered emails
+    # Generic response to avoid revealing registered emails
     if not existing_order:
         return jsonify({
-            "message": "If orders exist for this email, a verification OTP will be sent."
+            "message": "If orders exist for this email, an OTP will be sent."
         }), 200
 
     try:
@@ -104,7 +112,7 @@ def request_order_otp():
         db.session.commit()
 
         return jsonify({
-            "message": "If orders exist for this email, a verification OTP will be sent."
+            "message": "If orders exist for this email, an OTP will be sent."
         }), 200
 
     except Exception as e:
@@ -116,8 +124,8 @@ def request_order_otp():
             "error": "Unable to send verification email. Please try again."
         }), 500
 
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
+# ---------------- VERIFY ORDER OTP ----------------
 
 @order_bp.route("/verify-otp", methods=["POST"])
 def verify_order_otp():
@@ -173,7 +181,7 @@ def verify_order_otp():
             "error": "Incorrect OTP"
         }), 400
 
-    # Generate a signed verification token
+    # Generate signed verification token
     serializer = URLSafeTimedSerializer(
         current_app.config["JWT_SECRET_KEY"],
         salt="customer-order-history"
@@ -190,6 +198,9 @@ def verify_order_otp():
         "message": "Email verified successfully",
         "verification_token": verification_token
     }), 200
+
+
+# ---------------- CUSTOMER MY ORDERS ----------------
 
 @order_bp.route("/my-orders", methods=["GET"])
 def get_my_orders():
@@ -249,7 +260,10 @@ def get_my_orders():
                 "product_name": item.product_name,
                 "quantity": item.quantity,
                 "unit_price": item.unit_price,
-                "subtotal": item.subtotal
+                "subtotal": item.subtotal,
+
+                # Individual merchant-updated product status
+                "status": item.status
             })
 
         result.append({
@@ -269,6 +283,7 @@ def get_my_orders():
     }), 200
 
 
+# ---------------- CHECKOUT / PLACE ORDER ----------------
 
 @order_bp.route("/checkout", methods=["POST"])
 def place_order():
@@ -299,19 +314,26 @@ def place_order():
         }), 400
 
     if len(customer_name) > 150 or len(customer_email) > 150:
-        return jsonify({"error": "Customer details are too long"}), 400
+        return jsonify({
+            "error": "Customer details are too long"
+        }), 400
 
     if len(customer_phone) > 15 or len(pin_code) != 6 or not pin_code.isdigit():
-        return jsonify({"error": "Invalid phone number or PIN code"}), 400
+        return jsonify({
+            "error": "Invalid phone number or PIN code"
+        }), 400
 
     if "@" not in customer_email:
-        return jsonify({"error": "Invalid email address"}), 400
+        return jsonify({
+            "error": "Invalid email address"
+        }), 400
 
     try:
         total_amount = 0
         order_items = []
 
         for item in items:
+
             product_id = item.get("product_id")
             quantity = item.get("quantity")
 
@@ -367,6 +389,7 @@ def place_order():
         db.session.flush()
 
         for item in order_items:
+
             product = item["product"]
 
             order_item = OrderItem(
@@ -394,6 +417,7 @@ def place_order():
 
     except Exception as e:
         db.session.rollback()
+
         print("Order placement error:", str(e))
 
         return jsonify({
