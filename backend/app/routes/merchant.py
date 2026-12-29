@@ -1,4 +1,5 @@
 
+import math
 import re
 
 from flask import Blueprint, request, jsonify
@@ -17,11 +18,27 @@ from app.models import (
     Merchant,
     DeliveryRule,
     ReturnRule,
+    Product,
     Order,
     OrderItem
 )
 
 merchant_bp = Blueprint("merchant", __name__)
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_REGEX = re.compile(r"^\+?[0-9]{10,15}$")
+PIN_REGEX = re.compile(r"^[1-9][0-9]{5}$")
+GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+
+VALID_ITEM_TRANSITIONS = {
+    "placed": {"confirmed", "processing", "shipped", "out_for_delivery", "delivered", "cancelled"},
+    "confirmed": {"processing", "shipped", "out_for_delivery", "delivered", "cancelled"},
+    "processing": {"shipped", "out_for_delivery", "delivered", "cancelled"},
+    "shipped": {"out_for_delivery", "delivered", "cancelled"},
+    "out_for_delivery": {"delivered", "cancelled"},
+    "delivered": set(),
+    "cancelled": set(),
+}
 
 
 # ---------------- REGISTER MERCHANT ----------------
@@ -54,24 +71,44 @@ def register_merchant():
             "error": "At least one delivery area is required"
         }), 400
 
+    for str_field in (
+        "owner_name", "email", "legal_name", "trade_name",
+        "address", "support_email", "return_conditions"
+    ):
+        if not isinstance(data.get(str_field), str) or not data[str_field].strip():
+            return jsonify({"error": f"Invalid {str_field.replace('_', ' ')}"}), 400
+
+    if not EMAIL_REGEX.match(data["email"].strip().lower()):
+        return jsonify({"error": "Invalid email address"}), 400
+
+    if not EMAIL_REGEX.match(data["support_email"].strip().lower()):
+        return jsonify({"error": "Invalid support email address"}), 400
+
+    if not 2 <= len(data["owner_name"].strip()) <= 150:
+        return jsonify({"error": "Invalid owner name"}), 400
+
     if not 2 <= len(data["legal_name"].strip()) <= 150:
         return jsonify({"error": "Invalid legal name"}), 400
 
     if not 2 <= len(data["trade_name"].strip()) <= 150:
         return jsonify({"error": "Invalid trade name"}), 400
 
-    if not re.fullmatch(r"[1-9][0-9]{5}", str(data["pin_code"])):
+    if not PIN_REGEX.match(str(data["pin_code"]).strip()):
         return jsonify({"error": "Invalid PIN code"}), 400
+
+    support_phone = re.sub(r"[\s\-]", "", str(data["support_phone"]).strip())
+    if not PHONE_REGEX.match(support_phone):
+        return jsonify({"error": "Invalid support phone number"}), 400
 
     if not isinstance(data["password"], str) or len(data["password"]) < 8:
         return jsonify({"error": "Password must be at least 8 characters"}), 400
 
-    gstin = data.get("gstin") or None
+    raw_gstin = data.get("gstin")
+    if raw_gstin is not None and not isinstance(raw_gstin, str):
+        return jsonify({"error": "Invalid GSTIN"}), 400
+    gstin = raw_gstin.strip().upper() if raw_gstin and raw_gstin.strip() else None
 
-    if gstin and not re.fullmatch(
-        r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]",
-        gstin
-    ):
+    if gstin and not GSTIN_REGEX.match(gstin):
         return jsonify({"error": "Invalid GSTIN format"}), 400
 
     for rule in data["delivery_rules"]:
@@ -79,20 +116,23 @@ def register_merchant():
         if not isinstance(rule, dict):
             return jsonify({"error": "Invalid delivery rule"}), 400
 
-        if not re.fullmatch(
-            r"[1-9][0-9]{5}", str(rule.get("area_pin_code", ""))
-        ):
+        if not PIN_REGEX.match(str(rule.get("area_pin_code", "")).strip()):
             return jsonify({"error": "Invalid delivery PIN"}), 400
 
-        if type(rule.get("delivery_days")) is not int or rule["delivery_days"] < 1:
+        if isinstance(rule.get("delivery_days"), bool) or not isinstance(rule.get("delivery_days"), int) or rule["delivery_days"] < 1:
             return jsonify({"error": "Invalid delivery days"}), 400
 
         charge = rule.get("delivery_charge")
 
-        if type(charge) not in (int, float) or charge < 0:
+        if (
+            isinstance(charge, bool)
+            or not isinstance(charge, (int, float))
+            or not math.isfinite(charge)
+            or charge < 0
+        ):
             return jsonify({"error": "Invalid delivery charge"}), 400
 
-    if type(data["return_days"]) is not int or data["return_days"] < 0:
+    if isinstance(data["return_days"], bool) or not isinstance(data["return_days"], int) or data["return_days"] < 0:
         return jsonify({"error": "Invalid return days"}), 400
 
     try:
@@ -118,9 +158,9 @@ def register_merchant():
             trade_name=data["trade_name"].strip(),
             gstin=gstin,
             address=data["address"].strip(),
-            pin_code=str(data["pin_code"]),
+            pin_code=str(data["pin_code"]).strip(),
             support_email=data["support_email"].strip().lower(),
-            support_phone=str(data["support_phone"]),
+            support_phone=support_phone,
             status="registered"
         )
 
@@ -194,6 +234,17 @@ def login_merchant():
         return jsonify({
             "error": "Invalid email or password"
         }), 401
+
+    if user.role == "platform_operator":
+        return jsonify({
+            "error": "Please use the Admin Login portal for operator accounts"
+        }), 403
+
+    merchant = Merchant.query.filter_by(owner_user_id=user.id).first()
+    if not merchant:
+        return jsonify({
+            "error": "No merchant account found for this user"
+        }), 403
 
     access_token = create_access_token(
         identity=str(user.id)
@@ -436,7 +487,7 @@ def update_merchant_profile():
             for value in required_details
         )
 
-        if merchant.status == "registered" and details_complete:
+        if merchant.status in ("registered", "rejected") and details_complete:
             merchant.status = "details_complete"
 
         db.session.commit()
@@ -574,16 +625,17 @@ def get_merchant_orders():
     if not merchant:
         return jsonify({"error": "Merchant not found"}), 404
 
-    order_items = OrderItem.query.filter_by(
-        merchant_id=merchant.id
-    ).order_by(OrderItem.id.desc()).all()
+    rows = (
+        db.session.query(OrderItem, Order)
+        .join(Order, OrderItem.order_id == Order.id)
+        .filter(OrderItem.merchant_id == merchant.id)
+        .order_by(OrderItem.id.desc())
+        .all()
+    )
 
     orders = []
 
-    for item in order_items:
-
-        order = db.session.get(Order, item.order_id)
-
+    for item, order in rows:
         orders.append({
             "order_item_id": item.id,
             "order_id": order.id,
@@ -645,11 +697,57 @@ def update_order_item_status(item_id):
             "error": "Order item not found"
         }), 404
 
-    item.status = new_status
-    db.session.commit()
+    if item.status == new_status:
+        return jsonify({
+            "message": "Order status updated successfully",
+            "order_item_id": item.id,
+            "status": item.status
+        }), 200
 
-    return jsonify({
-        "message": "Order status updated successfully",
-        "order_item_id": item.id,
-        "status": item.status
-    }), 200
+    allowed_next = VALID_ITEM_TRANSITIONS.get(item.status, set())
+    if new_status not in allowed_next:
+        return jsonify({
+            "error": f"Cannot change status from '{item.status}' to '{new_status}'"
+        }), 400
+
+    try:
+        # Restore stock when cancelling a previously active order item
+        if new_status == "cancelled" and item.status != "cancelled":
+            product = db.session.get(Product, item.product_id)
+            if product:
+                product.stock_quantity += item.quantity
+
+        item.status = new_status
+
+        # Keep parent order status synchronized with its items
+        parent_order = db.session.get(Order, item.order_id)
+        if parent_order:
+            item_statuses = {oi.status for oi in parent_order.items}
+            if item_statuses == {"cancelled"}:
+                parent_order.status = "cancelled"
+            elif item_statuses == {"delivered"} or (
+                "delivered" in item_statuses and item_statuses.issubset({"delivered", "cancelled"})
+            ):
+                parent_order.status = "delivered"
+            elif "out_for_delivery" in item_statuses:
+                parent_order.status = "out_for_delivery"
+            elif "shipped" in item_statuses:
+                parent_order.status = "shipped"
+            elif "processing" in item_statuses:
+                parent_order.status = "processing"
+            elif "confirmed" in item_statuses:
+                parent_order.status = "confirmed"
+
+        db.session.commit()
+
+        return jsonify({
+            "message": "Order status updated successfully",
+            "order_item_id": item.id,
+            "status": item.status
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({
+            "error": "Unable to update order status"
+        }), 500

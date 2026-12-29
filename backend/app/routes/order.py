@@ -2,7 +2,9 @@
 from flask import Blueprint, request, jsonify, current_app
 from app.models import db, Order, OrderItem, Product, Merchant, CustomerOTP
 
+import math
 import os
+import re
 import secrets
 import hashlib
 import smtplib
@@ -13,6 +15,18 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 
 order_bp = Blueprint("order", __name__)
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_REGEX = re.compile(r"^\+?[0-9]{10,15}$")
+
+
+def _safe_str(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _utc_now_naive():
+    """Return current UTC time as a naive datetime to match existing DB columns."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 # ---------------- SEND OTP EMAIL ----------------
@@ -63,16 +77,16 @@ def request_order_otp():
 
     data = request.get_json(silent=True) or {}
 
-    email = data.get("email", "").strip().lower()
+    email = _safe_str(data.get("email")).lower()
 
-    if not email or len(email) > 150 or "@" not in email:
+    if not email or len(email) > 150 or not EMAIL_REGEX.match(email):
         return jsonify({
             "error": "Please enter a valid email address"
         }), 400
 
-    # Check whether this email has any previous orders
-    existing_order = Order.query.filter_by(
-        customer_email=email
+    # Check whether this email has any previous orders (case-insensitive for legacy rows)
+    existing_order = Order.query.filter(
+        db.func.lower(Order.customer_email) == email
     ).first()
 
     # Generic response to avoid revealing registered emails
@@ -98,7 +112,7 @@ def request_order_otp():
         otp_record = CustomerOTP(
             email=email,
             otp_hash=otp_hash,
-            expires_at=datetime.utcnow() + timedelta(minutes=5),
+            expires_at=_utc_now_naive() + timedelta(minutes=5),
             attempts=0,
             verified=False
         )
@@ -132,10 +146,10 @@ def verify_order_otp():
 
     data = request.get_json(silent=True) or {}
 
-    email = data.get("email", "").strip().lower()
-    otp = data.get("otp", "").strip()
+    email = _safe_str(data.get("email")).lower()
+    otp = _safe_str(data.get("otp"))
 
-    if not email or not otp or len(otp) != 6 or not otp.isdigit():
+    if not email or not EMAIL_REGEX.match(email) or len(otp) != 6 or not otp.isdigit():
         return jsonify({
             "error": "Valid email and 6-digit OTP are required"
         }), 400
@@ -150,7 +164,7 @@ def verify_order_otp():
             "error": "Invalid or expired OTP"
         }), 400
 
-    if otp_record.expires_at <= datetime.utcnow():
+    if otp_record.expires_at <= _utc_now_naive():
         db.session.delete(otp_record)
         db.session.commit()
 
@@ -175,10 +189,20 @@ def verify_order_otp():
         otp_record.otp_hash
     ):
         otp_record.attempts += 1
+
+        if otp_record.attempts >= 5:
+            db.session.delete(otp_record)
+            db.session.commit()
+
+            return jsonify({
+                "error": "Too many incorrect attempts. Please request a new OTP."
+            }), 429
+
         db.session.commit()
 
+        remaining = 5 - otp_record.attempts
         return jsonify({
-            "error": "Incorrect OTP"
+            "error": f"Incorrect OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining."
         }), 400
 
     # Generate signed verification token
@@ -242,8 +266,8 @@ def get_my_orders():
             "error": "Invalid verification token"
         }), 401
 
-    orders = Order.query.filter_by(
-        customer_email=email
+    orders = Order.query.filter(
+        db.func.lower(Order.customer_email) == email.lower()
     ).order_by(
         Order.created_at.desc()
     ).all()
@@ -290,11 +314,11 @@ def place_order():
 
     data = request.get_json(silent=True) or {}
 
-    customer_name = data.get("customer_name", "").strip()
-    customer_email = data.get("customer_email", "").strip()
-    customer_phone = data.get("customer_phone", "").strip()
-    delivery_address = data.get("delivery_address", "").strip()
-    pin_code = data.get("pin_code", "").strip()
+    customer_name = _safe_str(data.get("customer_name"))
+    customer_email = _safe_str(data.get("customer_email")).lower()
+    customer_phone = _safe_str(data.get("customer_phone"))
+    delivery_address = _safe_str(data.get("delivery_address"))
+    pin_code = _safe_str(data.get("pin_code"))
     items = data.get("items", [])
 
     if not all([
@@ -318,35 +342,57 @@ def place_order():
             "error": "Customer details are too long"
         }), 400
 
-    if len(customer_phone) > 15 or len(pin_code) != 6 or not pin_code.isdigit():
+    normalized_phone = re.sub(r"[\s\-]", "", customer_phone)
+    if not PHONE_REGEX.match(normalized_phone):
         return jsonify({
-            "error": "Invalid phone number or PIN code"
+            "error": "Please enter a valid phone number (10-15 digits)"
         }), 400
 
-    if "@" not in customer_email:
+    if not re.fullmatch(r"[1-9][0-9]{5}", pin_code):
+        return jsonify({
+            "error": "Please enter a valid 6-digit PIN code"
+        }), 400
+
+    if not EMAIL_REGEX.match(customer_email):
         return jsonify({
             "error": "Invalid email address"
         }), 400
 
+    # Aggregate duplicate product_ids so stock validation cannot be bypassed
+    aggregated_quantities = {}
+
+    for item in items:
+        if not isinstance(item, dict):
+            return jsonify({
+                "error": "Invalid cart item format"
+            }), 400
+
+        product_id = item.get("product_id")
+        quantity = item.get("quantity")
+
+        if (
+            isinstance(product_id, bool)
+            or not isinstance(product_id, int)
+            or product_id <= 0
+            or isinstance(quantity, bool)
+            or not isinstance(quantity, int)
+            or quantity <= 0
+        ):
+            return jsonify({
+                "error": "Invalid product or quantity"
+            }), 400
+
+        aggregated_quantities[product_id] = (
+            aggregated_quantities.get(product_id, 0) + quantity
+        )
+
     try:
-        total_amount = 0
+        total_amount = 0.0
         order_items = []
 
-        for item in items:
-
-            product_id = item.get("product_id")
-            quantity = item.get("quantity")
-
-            if (
-                isinstance(product_id, bool)
-                or not isinstance(product_id, int)
-                or isinstance(quantity, bool)
-                or not isinstance(quantity, int)
-                or quantity <= 0
-            ):
-                return jsonify({
-                    "error": "Invalid product or quantity"
-                }), 400
+        # Lock rows in deterministic order to avoid deadlocks
+        for product_id in sorted(aggregated_quantities.keys()):
+            quantity = aggregated_quantities[product_id]
 
             product = Product.query.join(
                 Merchant,
@@ -358,17 +404,25 @@ def place_order():
             ).with_for_update().first()
 
             if not product:
+                db.session.rollback()
                 return jsonify({
                     "error": f"Product {product_id} is unavailable"
                 }), 400
 
-            if product.stock_quantity < quantity:
+            if not math.isfinite(product.price) or product.price <= 0:
+                db.session.rollback()
                 return jsonify({
-                    "error": f"Insufficient stock for {product.name}"
+                    "error": f"Product {product.name} has an invalid price"
                 }), 400
 
-            subtotal = product.price * quantity
-            total_amount += subtotal
+            if product.stock_quantity < quantity:
+                db.session.rollback()
+                return jsonify({
+                    "error": f"Insufficient stock for {product.name}. Available: {product.stock_quantity}"
+                }), 400
+
+            subtotal = round(float(product.price) * quantity, 2)
+            total_amount = round(total_amount + subtotal, 2)
 
             order_items.append({
                 "product": product,
@@ -379,7 +433,7 @@ def place_order():
         order = Order(
             customer_name=customer_name,
             customer_email=customer_email,
-            customer_phone=customer_phone,
+            customer_phone=normalized_phone,
             delivery_address=delivery_address,
             pin_code=pin_code,
             total_amount=total_amount

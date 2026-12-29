@@ -1,13 +1,24 @@
 
 import csv
 import io
+import math
+import re
 
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from app.models import db, User, Merchant, Product, FeedUpload
+from app.services.recommendation_engine import invalidate_recommendation_cache
 
 feed_bp = Blueprint("feed", __name__)
+
+MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _is_safe_image_url(value):
+    if not value:
+        return True
+    return bool(re.match(r"^(https?://|/)", value, re.IGNORECASE))
 
 
 # ---------------- CSV PRODUCT UPLOAD ----------------
@@ -41,7 +52,18 @@ def upload_products():
     try:
         filename = file.filename
 
-        content = file.read().decode("utf-8-sig")
+        raw_bytes = file.read(MAX_CSV_SIZE_BYTES + 1)
+        if len(raw_bytes) > MAX_CSV_SIZE_BYTES:
+            return jsonify({
+                "error": "CSV file is too large (maximum 5 MB)"
+            }), 400
+
+        if not raw_bytes:
+            return jsonify({
+                "error": "CSV file is empty"
+            }), 400
+
+        content = raw_bytes.decode("utf-8-sig")
 
         reader = csv.DictReader(io.StringIO(content))
 
@@ -52,12 +74,17 @@ def upload_products():
             "stock_quantity"
         }
 
-        if not reader.fieldnames or not required_columns.issubset(
-            set(reader.fieldnames)
+        normalized_fieldnames = [
+            (col or "").strip().lower()
+            for col in (reader.fieldnames or [])
+        ]
+
+        if not normalized_fieldnames or not required_columns.issubset(
+            set(normalized_fieldnames)
         ):
             return jsonify({
                 "error": "Invalid CSV columns",
-                "required_columns": list(required_columns)
+                "required_columns": sorted(required_columns)
             }), 400
 
         successful = 0
@@ -76,25 +103,50 @@ def upload_products():
             for p in existing_products
         }
 
-        for row_number, row in enumerate(reader, start=2):
+        for row_number, raw_row in enumerate(reader, start=2):
+            row = {
+                (k or "").strip().lower(): (v if isinstance(v, str) else "")
+                for k, v in raw_row.items()
+                if k is not None
+            }
+
+            # Skip completely blank lines
+            if not any(v.strip() for v in row.values()):
+                continue
 
             total_rows += 1
 
             try:
                 name = (row.get("name") or "").strip()
                 category = (row.get("category") or "").strip()
+                description = (row.get("description") or "").strip()
+                image_url = (row.get("image_url") or "").strip() or None
 
-                price = float(row.get("price", ""))
-                stock = int(row.get("stock_quantity", ""))
+                raw_price = (row.get("price") or "").strip()
+                raw_stock = (row.get("stock_quantity") or "").strip()
 
                 if not name or not category:
                     raise ValueError("Name and category are required")
 
-                if price <= 0:
-                    raise ValueError("Price must be greater than zero")
+                if len(name) > 200:
+                    raise ValueError("Product name exceeds 200 characters")
 
+                if len(category) > 100:
+                    raise ValueError("Category exceeds 100 characters")
+
+                if not raw_price or not raw_stock:
+                    raise ValueError("Price and stock quantity are required")
+
+                price = float(raw_price)
+                if not math.isfinite(price) or price <= 0:
+                    raise ValueError("Price must be a valid number greater than zero")
+
+                stock = int(raw_stock)
                 if stock < 0:
                     raise ValueError("Stock cannot be negative")
+
+                if image_url and not _is_safe_image_url(image_url):
+                    raise ValueError("Image URL must start with http://, https://, or /")
 
                 # Check for duplicate product
                 product_key = (name.lower(), category.lower())
@@ -114,20 +166,20 @@ def upload_products():
                     merchant_id=merchant.id,
                     name=name,
                     category=category,
-                    description=(row.get("description") or "").strip(),
-                    price=price,
+                    description=description or None,
+                    price=round(price, 2),
                     stock_quantity=stock,
-                    image_url=(row.get("image_url") or "").strip() or None,
+                    image_url=image_url,
                     status="active"
                 )
 
                 db.session.add(product)
                 successful += 1
 
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as row_err:
                 failed_rows.append({
                     "row": row_number,
-                    "error": "Invalid or missing product data"
+                    "error": str(row_err) or "Invalid or missing product data"
                 })
 
         # Save CSV upload history
@@ -145,6 +197,9 @@ def upload_products():
 
         # Save products and upload history together
         db.session.commit()
+
+        if successful > 0:
+            invalidate_recommendation_cache()
 
         return jsonify({
             "message": "CSV processing completed",

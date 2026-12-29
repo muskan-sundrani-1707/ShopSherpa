@@ -1,17 +1,19 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
-
 import {
-    LayoutDashboard,
     Store,
     Users,
-    CheckCircle,
-    LogOut,
-    ShieldCheck,
-    RefreshCw
+    CheckCircle2,
+    XCircle,
+    RefreshCw,
+    Eye,
+    Package,
+    ShoppingBag
 } from "lucide-react";
+import { adminApi } from "../services/api";
+import AdminLayout from "../components/AdminLayout";
+import StatusBadge from "../components/StatusBadge";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function AdminDashboard() {
     const navigate = useNavigate();
@@ -19,270 +21,317 @@ function AdminDashboard() {
     const [stats, setStats] = useState({});
     const [merchants, setMerchants] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [actionId, setActionId] = useState(null);
+    const [feedback, setFeedback] = useState(null);
     const [error, setError] = useState("");
 
-    const getHeaders = () => {
-        const token = sessionStorage.getItem("admin_access_token");
-
-        return {
-            Authorization: `Bearer ${token}`
-        };
-    };
-
-    const fetchDashboardData = async () => {
+    const fetchDashboardData = useCallback(async () => {
         try {
             setLoading(true);
             setError("");
 
-            const token = sessionStorage.getItem("admin_access_token");
+            const [dashboardRes, merchantsRes] = await Promise.all([
+                adminApi.get("/admin/dashboard"),
+                adminApi.get("/admin/merchants/pending")
+            ]);
 
-            if (!token) {
-                navigate("/admin/login");
-                return;
-            }
-
-            const [dashboardResponse, merchantsResponse] =
-                await Promise.all([
-                    axios.get(
-                        "http://127.0.0.1:5000/api/admin/dashboard",
-                        { headers: getHeaders() }
-                    ),
-                    axios.get(
-                        "http://127.0.0.1:5000/api/admin/merchants/pending",
-                        { headers: getHeaders() }
-                    )
-                ]);
-
-            setStats(dashboardResponse.data);
-            setMerchants(merchantsResponse.data.merchants || []);
-
+            setStats(dashboardRes.data);
+            setMerchants(merchantsRes.data.merchants || []);
         } catch (err) {
             if (err.response?.status === 401 || err.response?.status === 403) {
                 sessionStorage.removeItem("admin_access_token");
                 navigate("/admin/login");
                 return;
             }
-
             setError(
-                err.response?.data?.error ||
-                "Unable to load dashboard data."
+                err.response?.data?.error || "Unable to load dashboard data."
             );
         } finally {
             setLoading(false);
         }
-    };
+    }, [navigate]);
 
-    const approveMerchant = async (merchantId) => {
+    useEffect(() => {
+        let active = true;
+        const token = sessionStorage.getItem("admin_access_token");
+        if (!token) {
+            navigate("/admin/login");
+            return;
+        }
+
+        Promise.all([
+            adminApi.get("/admin/dashboard"),
+            adminApi.get("/admin/merchants/pending")
+        ])
+            .then(([dRes, mRes]) => {
+                if (!active) return;
+                setStats(dRes.data);
+                setMerchants(mRes.data.merchants || []);
+            })
+            .catch((err) => {
+                if (!active) return;
+                if (err.response?.status === 401 || err.response?.status === 403) {
+                    sessionStorage.removeItem("admin_access_token");
+                    navigate("/admin/login");
+                    return;
+                }
+                setError(
+                    err.response?.data?.error || "Unable to load dashboard data."
+                );
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [navigate]);
+
+    const handleMerchantDecision = async (merchantId, action) => {
         try {
-            await axios.post(
-                `http://127.0.0.1:5000/api/admin/merchants/${merchantId}/approve`,
-                {},
-                { headers: getHeaders() }
+            setActionId(merchantId);
+            setFeedback(null);
+            setError("");
+
+            const response = await adminApi.post(
+                `/admin/merchants/${merchantId}/${action}`,
+                {}
             );
 
-            fetchDashboardData();
+            setFeedback({
+                type: action === "approve" ? "success" : "warning",
+                message:
+                    response.data?.message ||
+                    (action === "approve"
+                        ? "Merchant approved successfully."
+                        : "Merchant application rejected.")
+            });
 
+            await fetchDashboardData();
         } catch (err) {
-            alert(
-                err.response?.data?.error ||
-                "Unable to approve merchant."
-            );
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                sessionStorage.removeItem("admin_access_token");
+                navigate("/admin/login");
+                return;
+            }
+            setError(err.response?.data?.error || `Unable to ${action} merchant.`);
+        } finally {
+            setActionId(null);
         }
     };
 
-    const handleLogout = () => {
-        sessionStorage.removeItem("admin_access_token");
-        navigate("/admin/login");
-    };
-
-    useEffect(() => {
-        fetchDashboardData();
-    }, []);
-
-    if (loading) {
-        return <div className="admin-loading">Loading dashboard...</div>;
-    }
-
     const counts = stats.merchant_counts || {};
+    const platformStats = stats.platform_stats || {};
 
     const totalMerchants =
-        (counts.registered || 0) +
-        (counts.details_complete || 0) +
-        (counts.under_review || 0) +
-        (counts.active || 0);
+        counts.total ??
+        ((counts.registered || 0) +
+            (counts.details_complete || 0) +
+            (counts.under_review || 0) +
+            (counts.active || 0) +
+            (counts.inactive || 0) +
+            (counts.rejected || 0));
 
     return (
-        <div className="admin-dashboard">
-
-            <aside className="admin-sidebar">
-
-                <div className="admin-brand">
-                    <ShieldCheck size={28} />
-                    <span>ShopSherpa</span>
+        <AdminLayout>
+            <div className="page-head">
+                <div>
+                    <h1>Platform Dashboard</h1>
+                    <p>Monitor merchant onboarding, catalog health, and customer orders.</p>
                 </div>
-
-                <button
-                    className="admin-menu-item"
-                    onClick={() => navigate("/admin/dashboard")}
-                >
-                    <LayoutDashboard size={19} />
-                    Dashboard
-                </button>
-
-                <button
-                    className="admin-menu-item"
-                    onClick={() => {
-                        document.getElementById("admin-applications")
-                            ?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                >
-                    <Users size={19} />
-                    Merchant Applications
-                </button>
-
-                <button
-                    className="admin-menu-item"
-                    onClick={() => navigate("/admin/merchants")}
-                >
-                    <Store size={19} />
-                    All Merchants
-                </button>
-
-                <div className="admin-sidebar-bottom">
-                    <button onClick={handleLogout}>
-                        <LogOut size={18} />
-                        Logout
+                <div className="page-head-actions">
+                    <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={fetchDashboardData}
+                        disabled={loading}
+                    >
+                        <RefreshCw size={16} />
+                        Refresh
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => navigate("/admin/merchants")}
+                    >
+                        <Store size={16} />
+                        All Merchants
                     </button>
                 </div>
+            </div>
 
-            </aside>
+            {feedback && (
+                <FeedbackBanner
+                    type={feedback.type}
+                    message={feedback.message}
+                    onDismiss={() => setFeedback(null)}
+                />
+            )}
 
-            <main className="admin-main">
+            {error && (
+                <FeedbackBanner
+                    type="error"
+                    message={error}
+                    onDismiss={() => setError("")}
+                />
+            )}
 
-                <header className="admin-topbar">
+            {/* KPIs */}
+            <section className="kpi-grid">
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Total Merchants</span>
+                        <div className="kpi-icon icon-brand"><Store size={20} /></div>
+                    </div>
+                    <div className="kpi-value tabular">{loading ? "--" : totalMerchants}</div>
+                    <span className="kpi-sub">
+                        {counts.inactive || 0} inactive • {counts.rejected || 0} rejected
+                    </span>
+                </div>
+
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Pending Review</span>
+                        <div className="kpi-icon icon-amber"><Users size={20} /></div>
+                    </div>
+                    <div className="kpi-value tabular">
+                        {loading ? "--" : counts.under_review || 0}
+                    </div>
+                    <span className="kpi-sub">Awaiting operator decision</span>
+                </div>
+
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Active Stores</span>
+                        <div className="kpi-icon icon-green"><CheckCircle2 size={20} /></div>
+                    </div>
+                    <div className="kpi-value tabular">{loading ? "--" : counts.active || 0}</div>
+                    <span className="kpi-sub">Visible on storefront</span>
+                </div>
+
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Catalog &amp; Orders</span>
+                        <div className="kpi-icon icon-ai"><Package size={20} /></div>
+                    </div>
+                    <div className="kpi-value tabular">
+                        {loading ? "--" : platformStats.active_products ?? 0}
+                    </div>
+                    <span className="kpi-sub" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <ShoppingBag size={12} />
+                        {platformStats.total_orders ?? 0} total orders
+                    </span>
+                </div>
+            </section>
+
+            {/* Pending Merchant Applications */}
+            <section className="card card-pad">
+                <div className="card-header">
                     <div>
-                        <h1>Platform Dashboard</h1>
-                        <p>Manage and monitor your ShopSherpa platform.</p>
+                        <h2>Pending Merchant Applications</h2>
+                        <p>Inspect store rules and approve or reject onboarding requests.</p>
                     </div>
+                    <StatusBadge
+                        variant={merchants.length > 0 ? "status-warning" : "status-success"}
+                        label={`${merchants.length} Pending`}
+                    />
+                </div>
 
-                    <div className="admin-profile">
-                        <ShieldCheck size={20} />
-                        Platform Admin
+                {loading ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                        {Array.from({ length: 3 }).map((_, i) => (
+                            <div key={i} className="skeleton" style={{ height: 54 }} />
+                        ))}
                     </div>
-                </header>
-
-                {error && (
-                    <p className="admin-dashboard-error">{error}</p>
-                )}
-
-                <section className="admin-stats">
-
-                    <div className="admin-stat-card">
-                        <div className="admin-stat-icon blue">
-                            <Store size={23} />
+                ) : merchants.length === 0 ? (
+                    <div className="empty-state-card" style={{ padding: "36px 20px" }}>
+                        <div className="empty-state-icon" style={{ background: "var(--success-bg)", color: "var(--success)" }}>
+                            <CheckCircle2 size={28} />
                         </div>
-                        <p>Total Merchants</p>
-                        <h2>{totalMerchants}</h2>
+                        <h3>All caught up!</h3>
+                        <p>No merchant applications are currently waiting for review.</p>
                     </div>
-
-                    <div className="admin-stat-card">
-                        <div className="admin-stat-icon orange">
-                            <Users size={23} />
-                        </div>
-                        <p>Pending Applications</p>
-                        <h2>{counts.under_review || 0}</h2>
-                    </div>
-
-                    <div className="admin-stat-card">
-                        <div className="admin-stat-icon green">
-                            <CheckCircle size={23} />
-                        </div>
-                        <p>Active Merchants</p>
-                        <h2>{counts.active || 0}</h2>
-                    </div>
-
-                </section>
-
-                <section className="admin-applications" id="admin-applications">
-
-                    <div className="admin-section-heading">
-                        <div>
-                            <h2>Pending Merchant Applications</h2>
-                            <p>Review and approve merchant registrations.</p>
-                        </div>
-
-                        <div className="admin-application-actions">
-                            <span>{merchants.length} Pending</span>
-
-                            <button
-                                className="admin-refresh-button"
-                                onClick={fetchDashboardData}
-                            >
-                                <RefreshCw size={15} />
-                                Refresh
-                            </button>
-                        </div>
-                    </div>
-
-                    {merchants.length === 0 ? (
-                        <div className="admin-empty">
-                            <CheckCircle size={30} />
-                            <h3>All caught up!</h3>
-                            <p>No pending merchant applications.</p>
-                        </div>
-                    ) : (
-                        <div className="admin-table-wrapper">
-                            <table className="admin-table">
-                                <thead>
-                                    <tr>
-                                        <th>Merchant</th>
-                                        <th>Organization</th>
-                                        <th>Status</th>
-                                        <th>Action</th>
-                                    </tr>
-                                </thead>
-
-                                <tbody>
-                                    {merchants.map((merchant) => (
-                                        <tr key={merchant.id}>
-                                            <td>
-                                                <strong>
-                                                    {merchant.owner_name || merchant.email}
-                                                </strong>
-                                                <small>{merchant.email}</small>
-                                            </td>
-
-                                            <td>
-                                                {merchant.legal_name || merchant.trade_name || "—"}
-                                            </td>
-
-                                            <td>
-                                                <span className="admin-pending-badge">
-                                                    Pending
-                                                </span>
-                                            </td>
-
-                                            <td>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Owner</th>
+                                    <th>Store / Legal Name</th>
+                                    <th>Contact</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {merchants.map((merchant) => (
+                                    <tr key={merchant.id}>
+                                        <td>
+                                            <span className="cell-primary">
+                                                {merchant.owner_name || "—"}
+                                            </span>
+                                            <span className="cell-sub">{merchant.email}</span>
+                                        </td>
+                                        <td>
+                                            <span className="cell-primary">
+                                                {merchant.trade_name || merchant.legal_name || "—"}
+                                            </span>
+                                            <span className="cell-sub">{merchant.legal_name}</span>
+                                        </td>
+                                        <td>
+                                            <span className="cell-primary">
+                                                {merchant.support_phone || "—"}
+                                            </span>
+                                            <span className="cell-sub">PIN: {merchant.pin_code}</span>
+                                        </td>
+                                        <td>
+                                            <StatusBadge status={merchant.status} />
+                                        </td>
+                                        <td>
+                                            <div className="row-actions">
                                                 <button
-                                                    className="admin-approve-button"
+                                                    type="button"
+                                                    className="btn btn-secondary btn-sm"
                                                     onClick={() =>
-                                                        approveMerchant(merchant.id)
+                                                        navigate(`/admin/merchants/${merchant.id}`)
                                                     }
                                                 >
-                                                    Approve
+                                                    <Eye size={14} />
+                                                    Details
                                                 </button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-
-                </section>
-
-            </main>
-        </div>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-success btn-sm"
+                                                    disabled={actionId === merchant.id}
+                                                    onClick={() =>
+                                                        handleMerchantDecision(merchant.id, "approve")
+                                                    }
+                                                >
+                                                    <CheckCircle2 size={14} />
+                                                    {actionId === merchant.id ? "Working..." : "Approve"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-danger btn-sm"
+                                                    disabled={actionId === merchant.id}
+                                                    onClick={() =>
+                                                        handleMerchantDecision(merchant.id, "reject")
+                                                    }
+                                                >
+                                                    <XCircle size={14} />
+                                                    Reject
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+        </AdminLayout>
     );
 }
 

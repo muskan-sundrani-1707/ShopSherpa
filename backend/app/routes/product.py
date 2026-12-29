@@ -1,10 +1,39 @@
 
+import math
+import re
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
-
+from app.services.recommendation_engine import (
+    get_product_recommendations_with_status,
+    invalidate_recommendation_cache
+)
 from app.models import db, User, Merchant, Product
 
 product_bp = Blueprint("product", __name__)
+
+
+def _is_valid_price(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def _is_valid_stock(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_safe_image_url(value):
+    if value is None or value == "":
+        return True
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if not stripped:
+        return True
+    return bool(re.match(r"^(https?://|/)", stripped, re.IGNORECASE))
 
 
 # ---------------- ADD PRODUCT ----------------
@@ -48,33 +77,42 @@ def add_product():
     category = data["category"]
     price = data["price"]
     stock = data["stock_quantity"]
+    description = data.get("description")
+    image_url = data.get("image_url")
 
-    if not isinstance(name, str) or not name.strip():
-        return jsonify({"error": "Invalid product name"}), 400
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 200:
+        return jsonify({"error": "Invalid product name (1-200 characters)"}), 400
 
-    if not isinstance(category, str) or not category.strip():
-        return jsonify({"error": "Invalid category"}), 400
+    if not isinstance(category, str) or not 1 <= len(category.strip()) <= 100:
+        return jsonify({"error": "Invalid category (1-100 characters)"}), 400
 
-    if type(price) not in (int, float) or price <= 0:
-        return jsonify({"error": "Price must be greater than zero"}), 400
+    if not _is_valid_price(price):
+        return jsonify({"error": "Price must be a finite number greater than zero"}), 400
 
-    if type(stock) is not int or stock < 0:
+    if not _is_valid_stock(stock):
         return jsonify({"error": "Stock must be a non-negative integer"}), 400
+
+    if description is not None and not isinstance(description, str):
+        return jsonify({"error": "Invalid description"}), 400
+
+    if not _is_safe_image_url(image_url):
+        return jsonify({"error": "Image URL must start with http://, https://, or /"}), 400
 
     product = Product(
         merchant_id=merchant.id,
         name=name.strip(),
-        description=data.get("description"),
+        description=description.strip() if isinstance(description, str) else None,
         category=category.strip(),
-        price=price,
+        price=round(float(price), 2),
         stock_quantity=stock,
-        image_url=data.get("image_url"),
+        image_url=image_url.strip() if isinstance(image_url, str) and image_url.strip() else None,
         status="active"
     )
 
     try:
         db.session.add(product)
         db.session.commit()
+        invalidate_recommendation_cache()
 
         return jsonify({
             "message": "Product added successfully",
@@ -118,7 +156,7 @@ def get_products():
             "stock_quantity": product.stock_quantity,
             "image_url": product.image_url,
             "status": product.status,
-            "created_at": product.created_at.isoformat()
+            "created_at": product.created_at.isoformat() if product.created_at else None
         })
 
     return jsonify({
@@ -149,30 +187,38 @@ def update_product(product_id):
     data = request.get_json(silent=True) or {}
 
     if "name" in data:
-        if not isinstance(data["name"], str) or not data["name"].strip():
-            return jsonify({"error": "Invalid product name"}), 400
+        if not isinstance(data["name"], str) or not 1 <= len(data["name"].strip()) <= 200:
+            return jsonify({"error": "Invalid product name (1-200 characters)"}), 400
         product.name = data["name"].strip()
 
     if "description" in data:
-        product.description = data["description"]
+        if data["description"] is not None and not isinstance(data["description"], str):
+            return jsonify({"error": "Invalid description"}), 400
+        product.description = data["description"].strip() if isinstance(data["description"], str) else None
 
     if "category" in data:
-        if not isinstance(data["category"], str) or not data["category"].strip():
-            return jsonify({"error": "Invalid category"}), 400
+        if not isinstance(data["category"], str) or not 1 <= len(data["category"].strip()) <= 100:
+            return jsonify({"error": "Invalid category (1-100 characters)"}), 400
         product.category = data["category"].strip()
 
     if "price" in data:
-        if type(data["price"]) not in (int, float) or data["price"] <= 0:
+        if not _is_valid_price(data["price"]):
             return jsonify({"error": "Invalid price"}), 400
-        product.price = data["price"]
+        product.price = round(float(data["price"]), 2)
 
     if "stock_quantity" in data:
-        if type(data["stock_quantity"]) is not int or data["stock_quantity"] < 0:
+        if not _is_valid_stock(data["stock_quantity"]):
             return jsonify({"error": "Invalid stock quantity"}), 400
         product.stock_quantity = data["stock_quantity"]
 
     if "image_url" in data:
-        product.image_url = data["image_url"]
+        if not _is_safe_image_url(data["image_url"]):
+            return jsonify({"error": "Image URL must start with http://, https://, or /"}), 400
+        product.image_url = (
+            data["image_url"].strip()
+            if isinstance(data["image_url"], str) and data["image_url"].strip()
+            else None
+        )
 
     if "status" in data:
         if data["status"] not in ["active", "inactive"]:
@@ -181,6 +227,7 @@ def update_product(product_id):
 
     try:
         db.session.commit()
+        invalidate_recommendation_cache()
 
         return jsonify({
             "message": "Product updated successfully",
@@ -221,6 +268,7 @@ def delete_product(product_id):
     try:
         product.status = "inactive"
         db.session.commit()
+        invalidate_recommendation_cache()
 
         return jsonify({
             "message": "Product deactivated successfully",
@@ -352,7 +400,7 @@ def get_customer_product_details(product_id):
             "error": "Product not found or unavailable"
         }), 404
 
-    merchant = Merchant.query.get(product.merchant_id)
+    merchant = db.session.get(Merchant, product.merchant_id)
 
     return jsonify({
         "message": "Product details fetched successfully",
@@ -374,4 +422,51 @@ def get_customer_product_details(product_id):
                 "support_phone": merchant.support_phone
             }
         }
+    }), 200
+# ---------------- AI PRODUCT RECOMMENDATIONS ----------------
+
+@product_bp.route(
+    "/<int:product_id>/recommendations",
+    methods=["GET"]
+)
+def recommend_products(product_id):
+
+    try:
+        limit = int(request.args.get("limit", 6))
+
+        if limit < 1 or limit > 20:
+            return jsonify({
+                "error": "Limit must be between 1 and 20"
+            }), 400
+
+    except ValueError:
+        return jsonify({
+            "error": "Limit must be an integer"
+        }), 400
+
+    product_found, recommendations = get_product_recommendations_with_status(
+        product_id,
+        limit
+    )
+
+    if not product_found:
+        return jsonify({
+            "error": "Product not found or unavailable",
+            "product_id": product_id,
+            "recommendations": []
+        }), 404
+
+    if not recommendations:
+        return jsonify({
+            "message": "No similar products found",
+            "product_id": product_id,
+            "total_recommendations": 0,
+            "recommendations": []
+        }), 200
+
+    return jsonify({
+        "message": "AI recommendations generated successfully",
+        "product_id": product_id,
+        "total_recommendations": len(recommendations),
+        "recommendations": recommendations
     }), 200

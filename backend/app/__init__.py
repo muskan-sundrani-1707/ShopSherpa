@@ -37,7 +37,13 @@ def create_app():
 
     bcrypt.init_app(app)
 
-    CORS(app, origins=["http://localhost:5173"])
+    CORS(
+        app,
+        origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173"
+        ]
+    )
 
     @app.route("/")
     def home():

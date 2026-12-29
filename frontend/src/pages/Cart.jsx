@@ -1,50 +1,42 @@
-
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
     ArrowLeft,
     ShoppingCart,
     Trash2,
     Plus,
-    Minus
+    Minus,
+    ShoppingBag,
+    ArrowRight
 } from "lucide-react";
+import { readCart, writeCart, formatCurrency } from "../utils/cart";
+import ShopNavbar from "../components/ShopNavbar";
+import ShopFooter from "../components/ShopFooter";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function Cart() {
     const navigate = useNavigate();
-
-    const [cart, setCart] = useState([]);
-
-    useEffect(() => {
-        const savedCart = JSON.parse(
-            localStorage.getItem("shopsherpa_cart") || "[]"
-        );
-
-        setCart(savedCart);
-    }, []);
+    const [cart, setCart] = useState(() => readCart());
+    const [brokenImgs, setBrokenImgs] = useState({});
+    const [feedback, setFeedback] = useState(null);
 
     const updateCart = (updatedCart) => {
         setCart(updatedCart);
-
-        localStorage.setItem(
-            "shopsherpa_cart",
-            JSON.stringify(updatedCart)
-        );
+        writeCart(updatedCart);
     };
 
     const increaseQuantity = (productId) => {
         const updatedCart = cart.map((item) => {
             if (item.id === productId) {
                 if (item.quantity >= item.stock_quantity) {
-                    alert("Available stock limit reached.");
+                    setFeedback({
+                        type: "warning",
+                        message: `Available stock limit reached for ${item.name}.`
+                    });
                     return item;
                 }
-
-                return {
-                    ...item,
-                    quantity: item.quantity + 1
-                };
+                return { ...item, quantity: item.quantity + 1 };
             }
-
             return item;
         });
 
@@ -52,175 +44,196 @@ function Cart() {
     };
 
     const decreaseQuantity = (productId) => {
-        const updatedCart = cart.map((item) => {
-            if (item.id === productId) {
-                return {
-                    ...item,
-                    quantity: item.quantity - 1
-                };
-            }
-
-            return item;
-        }).filter(item => item.quantity > 0);
+        const updatedCart = cart
+            .map((item) =>
+                item.id === productId
+                    ? { ...item, quantity: item.quantity - 1 }
+                    : item
+            )
+            .filter((item) => item.quantity > 0);
 
         updateCart(updatedCart);
     };
 
     const removeItem = (productId) => {
-        const updatedCart = cart.filter(
-            item => item.id !== productId
-        );
-
-        updateCart(updatedCart);
+        const target = cart.find((item) => item.id === productId);
+        updateCart(cart.filter((item) => item.id !== productId));
+        if (target) {
+            setFeedback({
+                type: "info",
+                message: `Removed ${target.name} from your cart.`
+            });
+        }
     };
 
+    const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
     const totalAmount = cart.reduce(
-        (total, item) =>
-            total + Number(item.price) * item.quantity,
+        (sum, item) => sum + Number(item.price) * item.quantity,
         0
     );
 
     return (
-        <div className="customer-search-page">
+        <div className="shop-shell">
+            <ShopNavbar />
 
-            <button
-                className="customer-back-button"
-                onClick={() => navigate("/shop")}
-            >
-                <ArrowLeft size={18} />
-                Continue Shopping
-            </button>
+            <main className="shop-container">
+                <div className="page-head">
+                    <div>
+                        <h1>Shopping Cart</h1>
+                        <p>
+                            {cart.length === 0
+                                ? "Your cart is currently empty."
+                                : `${totalItems} item${totalItems === 1 ? "" : "s"} ready for checkout.`}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => navigate("/shop")}
+                    >
+                        <ArrowLeft size={16} />
+                        Continue Shopping
+                    </button>
+                </div>
 
-            <div className="customer-cart-page">
-
-                <h1>
-                    <ShoppingCart size={28} />
-                    My Cart ({cart.length} items)
-                </h1>
+                {feedback && (
+                    <FeedbackBanner
+                        type={feedback.type}
+                        message={feedback.message}
+                        onDismiss={() => setFeedback(null)}
+                    />
+                )}
 
                 {cart.length === 0 ? (
-
-                    <div className="customer-cart-empty">
-                        <ShoppingCart size={55} />
-
+                    <div className="empty-state-card">
+                        <div className="empty-state-icon">
+                            <ShoppingCart size={30} />
+                        </div>
                         <h2>Your cart is empty</h2>
-
                         <p>
-                            Looks like you haven't added anything to your cart yet.
+                            Explore products from verified merchants and add your favorites
+                            to start checking out.
                         </p>
-
-                        <button onClick={() => navigate("/shop")}>
-                            Continue Shopping
+                        <button
+                            type="button"
+                            className="btn btn-primary btn-lg"
+                            onClick={() => navigate("/shop")}
+                        >
+                            Explore Products
+                            <ArrowRight size={17} />
                         </button>
                     </div>
-
                 ) : (
-
-                    <div className="customer-cart-content">
-
-                        <div className="customer-cart-items">
-
+                    <div className="two-col-layout">
+                        <div className="cart-list">
                             {cart.map((item) => (
-
-                                <div
-                                    className="customer-cart-item"
-                                    key={item.id}
-                                >
-
-                                    <div className="customer-cart-item-image">
-                                        {item.image_url ? (
+                                <div className="cart-item" key={item.id}>
+                                    <div
+                                        className="cart-item-img"
+                                        style={{ cursor: "pointer" }}
+                                        onClick={() => navigate(`/shop/product/${item.id}`)}
+                                    >
+                                        {item.image_url && !brokenImgs[item.id] ? (
                                             <img
                                                 src={item.image_url}
                                                 alt={item.name}
+                                                onError={() =>
+                                                    setBrokenImgs((prev) => ({
+                                                        ...prev,
+                                                        [item.id]: true
+                                                    }))
+                                                }
                                             />
                                         ) : (
-                                            <ShoppingCart size={35} />
+                                            <ShoppingBag size={30} />
                                         )}
                                     </div>
 
-                                    <div className="customer-cart-item-info">
-
-                                        <h3>{item.name}</h3>
-
-                                        <p>
-                                            ₹{Number(item.price).toLocaleString("en-IN")}
+                                    <div className="cart-item-body">
+                                        <h3
+                                            style={{ cursor: "pointer" }}
+                                            onClick={() => navigate(`/shop/product/${item.id}`)}
+                                        >
+                                            {item.name}
+                                        </h3>
+                                        <p className="cart-item-price tabular">
+                                            {formatCurrency(item.price)} each •{" "}
+                                            {item.stock_quantity} in stock
                                         </p>
 
-                                        <div className="customer-cart-quantity">
+                                        <div className="cart-item-controls">
+                                            <div className="qty-stepper">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => decreaseQuantity(item.id)}
+                                                    aria-label={`Decrease quantity of ${item.name}`}
+                                                >
+                                                    <Minus size={14} />
+                                                </button>
+                                                <span className="tabular">{item.quantity}</span>
+                                                <button
+                                                    type="button"
+                                                    disabled={item.quantity >= item.stock_quantity}
+                                                    onClick={() => increaseQuantity(item.id)}
+                                                    aria-label={`Increase quantity of ${item.name}`}
+                                                >
+                                                    <Plus size={14} />
+                                                </button>
+                                            </div>
 
-                                            <button
-                                                onClick={() =>
-                                                    decreaseQuantity(item.id)
-                                                }
-                                            >
-                                                <Minus size={16} />
-                                            </button>
-
-                                            <span>{item.quantity}</span>
-
-                                            <button
-                                                onClick={() =>
-                                                    increaseQuantity(item.id)
-                                                }
-                                                disabled={
-                                                    item.quantity >= item.stock_quantity
-                                                }
-                                            >
-                                                <Plus size={16} />
-                                            </button>
-
+                                            <strong className="tabular" style={{ fontSize: 16 }}>
+                                                {formatCurrency(Number(item.price) * item.quantity)}
+                                            </strong>
                                         </div>
-
-                                        <p>
-                                            Subtotal: ₹
-                                            {(Number(item.price) * item.quantity)
-                                                .toLocaleString("en-IN")}
-                                        </p>
-
                                     </div>
 
                                     <button
-                                        className="customer-cart-remove"
+                                        type="button"
+                                        className="btn btn-danger btn-sm"
                                         onClick={() => removeItem(item.id)}
                                         title="Remove item"
                                     >
-                                        <Trash2 size={19} />
+                                        <Trash2 size={15} />
+                                        Remove
                                     </button>
-
                                 </div>
-
                             ))}
-
                         </div>
 
-                        <div className="customer-cart-summary">
+                        <aside className="summary-card">
+                            <h2 style={{ fontSize: 20, marginBottom: 14 }}>Order Summary</h2>
 
-                            <h2>Order Summary</h2>
+                            <div className="summary-row">
+                                <span>Items ({totalItems})</span>
+                                <span className="tabular">{formatCurrency(totalAmount)}</span>
+                            </div>
+                            <div className="summary-row">
+                                <span>Estimated Shipping</span>
+                                <span style={{ color: "var(--success)", fontWeight: 600 }}>
+                                    Calculated by seller
+                                </span>
+                            </div>
 
-                            <p>
-                                Total Items: {cart.reduce(
-                                    (total, item) => total + item.quantity,
-                                    0
-                                )}
-                            </p>
+                            <div className="summary-total">
+                                <span>Total</span>
+                                <span className="tabular">{formatCurrency(totalAmount)}</span>
+                            </div>
 
-                            <h3>
-                                Total: ₹{totalAmount.toLocaleString("en-IN")}
-                            </h3>
-<button
-    onClick={() => navigate("/shop/checkout")}
->
-    Proceed to Checkout
-</button>
-
-                        </div>
-
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-lg btn-block"
+                                style={{ marginTop: 20 }}
+                                onClick={() => navigate("/shop/checkout")}
+                            >
+                                Proceed to Checkout
+                                <ArrowRight size={17} />
+                            </button>
+                        </aside>
                     </div>
-
                 )}
+            </main>
 
-            </div>
-
+            <ShopFooter />
         </div>
     );
 }

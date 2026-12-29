@@ -1,8 +1,8 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
-import { ShieldCheck, Lock, Mail } from "lucide-react";
+import { ShieldCheck, Lock, Mail, ArrowRight, Store, ShoppingBag } from "lucide-react";
+import { adminApi } from "../services/api";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function AdminLogin() {
     const navigate = useNavigate();
@@ -14,18 +14,14 @@ function AdminLogin() {
 
     const handleLogin = async (e) => {
         e.preventDefault();
-
         setError("");
         setLoading(true);
 
         try {
-            const response = await axios.post(
-                "http://127.0.0.1:5000/api/admin/login",
-                {
-                    email,
-                    password
-                }
-            );
+            const response = await adminApi.post("/admin/login", {
+                email,
+                password
+            });
 
             sessionStorage.setItem(
                 "admin_access_token",
@@ -33,7 +29,6 @@ function AdminLogin() {
             );
 
             navigate("/admin/dashboard");
-
         } catch (err) {
             setError(
                 err.response?.data?.error ||
@@ -45,69 +40,90 @@ function AdminLogin() {
     };
 
     return (
-        <div className="admin-login-page">
-            <div className="admin-login-card">
-
-                <div className="admin-login-icon">
-                    <ShieldCheck size={32} />
+        <div className="auth-page">
+            <div className="auth-card">
+                <div className="auth-icon auth-icon-admin">
+                    <ShieldCheck size={28} />
                 </div>
 
-                <h1>ShopSherpa</h1>
-                <p className="admin-login-subtitle">
-                    Platform Administration
+                <h1>Admin Console</h1>
+                <p className="auth-subtitle">
+                    Authorized ShopSherpa platform operators only
                 </p>
 
-                <h2>Admin Login</h2>
-                <p className="admin-login-description">
-                    Sign in to manage the ShopSherpa platform.
-                </p>
+                {error && (
+                    <FeedbackBanner
+                        type="error"
+                        message={error}
+                        onDismiss={() => setError("")}
+                    />
+                )}
 
-                <form onSubmit={handleLogin}>
-
-                    <label>Email Address</label>
-                    <div className="admin-input-wrapper">
-                        <Mail size={18} />
-                        <input
-                            type="email"
-                            placeholder="Enter admin email"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            required
-                        />
+                <form className="auth-form" onSubmit={handleLogin}>
+                    <div className="form-group">
+                        <label className="form-label" htmlFor="admin-email">
+                            Admin Email
+                        </label>
+                        <div className="input-icon-wrap">
+                            <Mail size={17} />
+                            <input
+                                id="admin-email"
+                                type="email"
+                                className="form-input"
+                                placeholder="admin@shopsherpa.com"
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                required
+                            />
+                        </div>
                     </div>
 
-                    <label>Password</label>
-                    <div className="admin-input-wrapper">
-                        <Lock size={18} />
-                        <input
-                            type="password"
-                            placeholder="Enter password"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            required
-                        />
+                    <div className="form-group">
+                        <label className="form-label" htmlFor="admin-password">
+                            Password
+                        </label>
+                        <div className="input-icon-wrap">
+                            <Lock size={17} />
+                            <input
+                                id="admin-password"
+                                type="password"
+                                className="form-input"
+                                placeholder="Enter password"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                required
+                            />
+                        </div>
                     </div>
-
-                    {error && (
-                        <p className="admin-login-error">
-                            {error}
-                        </p>
-                    )}
 
                     <button
                         type="submit"
+                        className="btn btn-primary btn-lg btn-block"
                         disabled={loading}
-                        className="admin-login-button"
                     >
-                        {loading ? "Signing in..." : "Sign In"}
+                        {loading ? "Signing in..." : "Sign In to Console"}
+                        <ArrowRight size={17} />
                     </button>
-
                 </form>
 
-                <p className="admin-login-footer">
-                    Authorized platform operators only
-                </p>
-
+                <div className="auth-divider-links">
+                    <button
+                        type="button"
+                        className="auth-link"
+                        onClick={() => navigate("/")}
+                    >
+                        <Store size={14} />
+                        Merchant Login
+                    </button>
+                    <button
+                        type="button"
+                        className="auth-link"
+                        onClick={() => navigate("/shop")}
+                    >
+                        <ShoppingBag size={14} />
+                        Customer Store
+                    </button>
+                </div>
             </div>
         </div>
     );

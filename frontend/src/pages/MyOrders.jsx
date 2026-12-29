@@ -1,429 +1,390 @@
-
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+    Mail,
+    KeyRound,
+    RefreshCw,
+    Check,
+    Package,
+    XCircle,
+    ArrowLeft
+} from "lucide-react";
 import api from "../services/api";
+import { formatCurrency, formatStatusLabel } from "../utils/cart";
+import ShopNavbar from "../components/ShopNavbar";
+import ShopFooter from "../components/ShopFooter";
+import FeedbackBanner from "../components/FeedbackBanner";
+import StatusBadge from "../components/StatusBadge";
+
+const TRACKING_STEPS = [
+    "placed",
+    "confirmed",
+    "processing",
+    "shipped",
+    "out_for_delivery",
+    "delivered"
+];
 
 function MyOrders() {
+    const navigate = useNavigate();
+
     const [email, setEmail] = useState("");
     const [otp, setOtp] = useState("");
     const [verificationToken, setVerificationToken] = useState("");
     const [orders, setOrders] = useState([]);
 
-    const [message, setMessage] = useState("");
+    const [feedback, setFeedback] = useState(null);
     const [loading, setLoading] = useState(false);
 
     const [otpSent, setOtpSent] = useState(false);
     const [verified, setVerified] = useState(false);
 
-    const trackingSteps = [
-        "placed",
-        "confirmed",
-        "processing",
-        "shipped",
-        "out_for_delivery",
-        "delivered"
-    ];
-
-    const formatStatus = (status) => {
-        return status
-            ?.replaceAll("_", " ")
-            .replace(/\b\w/g, (char) => char.toUpperCase());
-    };
-
-    const getStatusColor = (status) => {
-        if (status === "delivered") return "#15803d";
-        if (status === "cancelled") return "#dc2626";
-
-        if (
-            status === "shipped" ||
-            status === "out_for_delivery"
-        ) {
-            return "#2563eb";
-        }
-
-        if (status === "processing") return "#d97706";
-
-        return "#475569";
-    };
-
     const fetchOrders = async (token) => {
         try {
             setLoading(true);
 
-            const response = await api.get(
-                "/orders/my-orders",
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
+            const response = await api.get("/orders/my-orders", {
+                headers: {
+                    Authorization: `Bearer ${token}`
                 }
-            );
+            });
 
             setOrders(response.data.orders || []);
-            setMessage("");
-
         } catch (error) {
-            setMessage(
-                error.response?.data?.error ||
-                "Unable to fetch orders"
-            );
+            if (error.response?.status === 401) {
+                setVerified(false);
+                setVerificationToken("");
+            }
+            setFeedback({
+                type: "error",
+                message: error.response?.data?.error || "Unable to fetch orders."
+            });
         } finally {
             setLoading(false);
         }
     };
 
-    const requestOTP = async () => {
+    const requestOTP = async (e) => {
+        if (e) e.preventDefault();
         try {
             setLoading(true);
-            setMessage("");
+            setFeedback(null);
 
-            await api.post(
-                "/orders/request-otp",
-                { email }
-            );
+            const response = await api.post("/orders/request-otp", { email });
 
             setOtpSent(true);
-
-            setMessage(
-                "If orders exist for this email, an OTP will be sent."
-            );
-
+            setOtp("");
+            setFeedback({
+                type: "info",
+                message:
+                    response.data?.message ||
+                    "If orders exist for this email, an OTP has been sent."
+            });
         } catch (error) {
-            setMessage(
-                error.response?.data?.error ||
-                "Unable to send OTP"
-            );
+            setFeedback({
+                type: "error",
+                message: error.response?.data?.error || "Unable to send OTP."
+            });
         } finally {
             setLoading(false);
         }
     };
 
-    const verifyOTP = async () => {
+    const verifyOTP = async (e) => {
+        if (e) e.preventDefault();
         try {
             setLoading(true);
-            setMessage("");
+            setFeedback(null);
 
-            const response = await api.post(
-                "/orders/verify-otp",
-                { email, otp }
-            );
-
+            const response = await api.post("/orders/verify-otp", { email, otp });
             const token = response.data.verification_token;
 
             setVerificationToken(token);
             setVerified(true);
 
             await fetchOrders(token);
-
-            setMessage("Email verified successfully!");
-
+            setFeedback({
+                type: "success",
+                message: "Email verified! Showing your order history."
+            });
         } catch (error) {
-            setMessage(
-                error.response?.data?.error ||
-                "OTP verification failed"
-            );
+            setFeedback({
+                type: "error",
+                message: error.response?.data?.error || "OTP verification failed."
+            });
         } finally {
             setLoading(false);
         }
     };
 
-    // Visual tracking progress
-    const renderTrackingProgress = (status) => {
+    const renderTracker = (status) => {
         if (status === "cancelled") {
             return (
-                <div style={{
-                    padding: "14px",
-                    background: "#fee2e2",
-                    color: "#b91c1c",
-                    borderRadius: "8px",
-                    fontWeight: "bold",
-                    marginTop: "15px"
-                }}>
-                    <span>Order Cancelled</span>
-                    <p style={{ marginBottom: 0, fontWeight: "normal" }}>
-                        This product order has been cancelled.
-                    </p>
+                <div
+                    className="feedback-banner feedback-error"
+                    style={{ marginTop: 14, marginBottom: 0 }}
+                >
+                    <div className="feedback-banner-left">
+                        <XCircle size={18} />
+                        <span>This item was cancelled and stock has been restored.</span>
+                    </div>
                 </div>
             );
         }
 
-        const currentIndex = trackingSteps.indexOf(status);
+        const currentIndex = TRACKING_STEPS.indexOf(status);
 
         return (
-            <div style={{ marginTop: "20px" }}>
+            <div className="tracker-steps">
+                {TRACKING_STEPS.map((step, index) => {
+                    const isDone = index < currentIndex || status === "delivered";
+                    const isCurrent = index === currentIndex && status !== "delivered";
 
-                <h4>Delivery Progress</h4>
-
-                <div style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    width: "100%",
-                    marginTop: "20px"
-                }}>
-
-                    {trackingSteps.map((step, index) => {
-                        const completed = index <= currentIndex;
-
-                        return (
-                            <div
-                                key={step}
-                                style={{
-                                    flex: 1,
-                                    textAlign: "center",
-                                    position: "relative"
-                                }}
-                            >
-
-                                <div style={{
-                                    width: "22px",
-                                    height: "22px",
-                                    borderRadius: "50%",
-                                    background: completed
-                                        ? "#16a34a"
-                                        : "#d1d5db",
-                                    margin: "0 auto",
-                                    position: "relative",
-                                    zIndex: 1,
-                                    border: "3px solid white",
-                                    boxSizing: "content-box"
-                                }} />
-
-                                {index < trackingSteps.length - 1 && (
-                                    <div style={{
-                                        position: "absolute",
-                                        height: "4px",
-                                        background: index < currentIndex
-                                            ? "#16a34a"
-                                            : "#d1d5db",
-                                        top: "12px",
-                                        left: "50%",
-                                        width: "100%",
-                                        zIndex: 0
-                                    }} />
-                                )}
-
-                                <p style={{
-                                    fontSize: "11px",
-                                    marginTop: "10px",
-                                    color: completed
-                                        ? "#15803d"
-                                        : "#6b7280",
-                                    fontWeight: completed
-                                        ? "bold"
-                                        : "normal",
-                                    overflowWrap: "anywhere"
-                                }}>
-                                    {formatStatus(step)}
-                                </p>
-
+                    return (
+                        <div
+                            key={step}
+                            className={`tracker-step ${isDone ? "done" : ""} ${isCurrent ? "current" : ""}`}
+                        >
+                            {index < TRACKING_STEPS.length - 1 && (
+                                <div className="tracker-line" />
+                            )}
+                            <div className="tracker-node">
+                                {isDone ? <Check size={14} strokeWidth={3} /> : index + 1}
                             </div>
-                        );
-                    })}
-
-                </div>
-
-                <p style={{
-                    color: getStatusColor(status),
-                    fontWeight: "bold",
-                    marginTop: "15px"
-                }}>
-                    Current Status: {formatStatus(status)}
-                </p>
-
+                            <span className="tracker-label">{formatStatusLabel(step)}</span>
+                        </div>
+                    );
+                })}
             </div>
         );
     };
 
     return (
-        <div style={{
-            maxWidth: "1000px",
-            margin: "40px auto",
-            padding: "20px"
-        }}>
+        <div className="shop-shell">
+            <ShopNavbar />
 
-            <h1>My Orders</h1>
-
-            <p>
-                Track your products and check their delivery progress.
-            </p>
-
-            {!verified && (
-                <div style={{
-                    border: "1px solid #ddd",
-                    borderRadius: "10px",
-                    padding: "20px",
-                    marginTop: "20px"
-                }}>
-
-                    <label>Email Address</label>
-
-                    <input
-                        type="email"
-                        placeholder="Enter your checkout email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        style={{
-                            display: "block",
-                            width: "100%",
-                            boxSizing: "border-box",
-                            padding: "12px",
-                            margin: "10px 0"
-                        }}
-                    />
-
-                    {!otpSent && (
+            <main className="shop-container">
+                <div className="page-head">
+                    <div>
+                        <h1>My Orders</h1>
+                        <p>Verify your email via OTP to view orders and live delivery progress.</p>
+                    </div>
+                    <div className="page-head-actions">
+                        {verified && (
+                            <button
+                                type="button"
+                                className="btn btn-soft"
+                                disabled={loading}
+                                onClick={() => fetchOrders(verificationToken)}
+                            >
+                                <RefreshCw size={16} />
+                                {loading ? "Refreshing..." : "Refresh Orders"}
+                            </button>
+                        )}
                         <button
-                            onClick={requestOTP}
-                            disabled={loading || !email.trim()}
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => navigate("/shop")}
                         >
-                            {loading ? "Sending..." : "Send OTP"}
+                            <ArrowLeft size={16} />
+                            Back to Shop
                         </button>
-                    )}
+                    </div>
+                </div>
 
-                    {otpSent && (
-                        <>
-                            <input
-                                type="text"
-                                maxLength="6"
-                                placeholder="Enter 6-digit OTP"
-                                value={otp}
-                                onChange={(e) =>
-                                    setOtp(
-                                        e.target.value.replace(/\D/g, "")
-                                    )
-                                }
-                                style={{
-                                    display: "block",
-                                    width: "100%",
-                                    boxSizing: "border-box",
-                                    padding: "12px",
-                                    margin: "10px 0"
-                                }}
-                            />
+                {feedback && (
+                    <FeedbackBanner
+                        type={feedback.type}
+                        message={feedback.message}
+                        onDismiss={() => setFeedback(null)}
+                    />
+                )}
+
+                {!verified ? (
+                    <div className="otp-card">
+                        <div className="auth-icon">
+                            {otpSent ? <KeyRound size={24} /> : <Mail size={24} />}
+                        </div>
+                        <h2 style={{ textAlign: "center", fontSize: 22 }}>
+                            {otpSent ? "Enter Verification Code" : "Verify Your Email"}
+                        </h2>
+                        <p className="auth-subtitle">
+                            {otpSent
+                                ? `We sent a 6-digit OTP to ${email} if orders exist.`
+                                : "Enter the email address you used during checkout."}
+                        </p>
+
+                        <form
+                            className="auth-form"
+                            onSubmit={otpSent ? verifyOTP : requestOTP}
+                        >
+                            <div className="form-group">
+                                <label className="form-label" htmlFor="order-email">
+                                    Email Address
+                                </label>
+                                <input
+                                    id="order-email"
+                                    type="email"
+                                    className="form-input"
+                                    placeholder="you@example.com"
+                                    value={email}
+                                    disabled={otpSent}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    required
+                                />
+                            </div>
+
+                            {otpSent && (
+                                <div className="form-group">
+                                    <label className="form-label" htmlFor="order-otp">
+                                        6-Digit OTP
+                                    </label>
+                                    <input
+                                        id="order-otp"
+                                        type="text"
+                                        className="form-input tabular"
+                                        style={{
+                                            fontSize: 20,
+                                            letterSpacing: "0.35em",
+                                            textAlign: "center",
+                                            fontWeight: 700
+                                        }}
+                                        maxLength="6"
+                                        placeholder="••••••"
+                                        value={otp}
+                                        onChange={(e) =>
+                                            setOtp(e.target.value.replace(/\D/g, ""))
+                                        }
+                                        required
+                                    />
+                                </div>
+                            )}
 
                             <button
-                                onClick={verifyOTP}
-                                disabled={loading || otp.length !== 6}
+                                type="submit"
+                                className="btn btn-primary btn-lg btn-block"
+                                disabled={
+                                    loading ||
+                                    !email.trim() ||
+                                    (otpSent && otp.length !== 6)
+                                }
                             >
-                                {loading ? "Verifying..." : "Verify OTP"}
+                                {loading
+                                    ? otpSent
+                                        ? "Verifying..."
+                                        : "Sending OTP..."
+                                    : otpSent
+                                        ? "Verify & View Orders"
+                                        : "Send OTP"}
                             </button>
-                        </>
-                    )}
 
-                </div>
-            )}
-
-            {message && (
-                <p style={{ marginTop: "15px" }}>
-                    {message}
-                </p>
-            )}
-
-            {verified && (
-                <div style={{ marginTop: "30px" }}>
-
-                    <div style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        flexWrap: "wrap",
-                        gap: "12px"
-                    }}>
-
-                        <h2>Your Order History</h2>
-
-                        <button
-                            onClick={() => fetchOrders(verificationToken)}
-                            disabled={loading}
-                        >
-                            {loading ? "Refreshing..." : "Refresh Orders"}
-                        </button>
-
-                    </div>
-
-                    {orders.length === 0 ? (
-                        <p>No previous orders found.</p>
-                    ) : (
-                        orders.map((order) => (
-
-                            <div
-                                key={order.order_id}
-                                style={{
-                                    border: "1px solid #ddd",
-                                    padding: "20px",
-                                    margin: "20px 0",
-                                    borderRadius: "10px",
-                                    background: "#fff"
-                                }}
-                            >
-
-                                <h3>Order #{order.order_id}</h3>
-
-                                <p>
-                                    <strong>Total Amount:</strong>{" "}
-                                    ₹{order.total_amount}
-                                </p>
-
-                                <p>
-                                    <strong>Order Date:</strong>{" "}
-                                    {order.created_at
-                                        ? new Date(
-                                            order.created_at
-                                        ).toLocaleString()
-                                        : "N/A"}
-                                </p>
-
-                                <hr />
-
-                                <h3>Products & Tracking</h3>
-
-                                {order.items.map((item, index) => (
-
-                                    <div
-                                        key={`${order.order_id}-${item.product_id}-${index}`}
-                                        style={{
-                                            border: "1px solid #e5e7eb",
-                                            borderRadius: "8px",
-                                            padding: "18px",
-                                            marginTop: "15px",
-                                            background: "#f9fafb"
+                            {otpSent && (
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        gap: 12,
+                                        marginTop: 4
+                                    }}
+                                >
+                                    <button
+                                        type="button"
+                                        className="auth-link"
+                                        disabled={loading}
+                                        onClick={() => requestOTP()}
+                                    >
+                                        Resend OTP
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="auth-link"
+                                        onClick={() => {
+                                            setOtpSent(false);
+                                            setOtp("");
+                                            setFeedback(null);
                                         }}
                                     >
+                                        Change Email
+                                    </button>
+                                </div>
+                            )}
+                        </form>
+                    </div>
+                ) : orders.length === 0 ? (
+                    <div className="empty-state-card">
+                        <div className="empty-state-icon">
+                            <Package size={28} />
+                        </div>
+                        <h3>No orders found</h3>
+                        <p>Place an order in the store to see live tracking here.</p>
+                        <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => navigate("/shop")}
+                        >
+                            Start Shopping
+                        </button>
+                    </div>
+                ) : (
+                    orders.map((order) => (
+                        <article className="order-card" key={order.order_id}>
+                            <div className="order-card-head">
+                                <div>
+                                    <h2 style={{ fontSize: 20 }}>Order #{order.order_id}</h2>
+                                    <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                                        Placed{" "}
+                                        {order.created_at
+                                            ? new Date(order.created_at).toLocaleString()
+                                            : "recently"}
+                                    </p>
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                                    <StatusBadge status={order.status} />
+                                    <strong className="tabular" style={{ fontSize: 20 }}>
+                                        {formatCurrency(order.total_amount)}
+                                    </strong>
+                                </div>
+                            </div>
 
-                                        <h4>{item.product_name}</h4>
-
-                                        <p>
-                                            <strong>Quantity:</strong>{" "}
-                                            {item.quantity}
-                                        </p>
-
-                                        <p>
-                                            <strong>Subtotal:</strong>{" "}
-                                            ₹{item.subtotal}
-                                        </p>
-
-                                        <p>
-                                            <strong>Current Status:</strong>{" "}
-                                            <span style={{
-                                                color: getStatusColor(item.status),
-                                                fontWeight: "bold"
-                                            }}>
-                                                {formatStatus(item.status)}
-                                            </span>
-                                        </p>
-
-                                        {renderTrackingProgress(item.status)}
-
+                            {order.items.map((item, idx) => (
+                                <div
+                                    className="order-item-track"
+                                    key={`${order.order_id}-${item.product_id}-${idx}`}
+                                >
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            justifyContent: "space-between",
+                                            alignItems: "center",
+                                            gap: 12,
+                                            flexWrap: "wrap"
+                                        }}
+                                    >
+                                        <div>
+                                            <h3 style={{ fontSize: 16 }}>{item.product_name}</h3>
+                                            <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                                                Qty: {item.quantity} • Unit:{" "}
+                                                <span className="tabular">
+                                                    {formatCurrency(item.unit_price)}
+                                                </span>{" "}
+                                                • Subtotal:{" "}
+                                                <strong className="tabular" style={{ color: "var(--text)" }}>
+                                                    {formatCurrency(item.subtotal)}
+                                                </strong>
+                                            </p>
+                                        </div>
+                                        <StatusBadge status={item.status} />
                                     </div>
 
-                                ))}
+                                    {renderTracker(item.status)}
+                                </div>
+                            ))}
+                        </article>
+                    ))
+                )}
+            </main>
 
-                            </div>
-                        ))
-                    )}
-
-                </div>
-            )}
-
+            <ShopFooter />
         </div>
     );
 }

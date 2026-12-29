@@ -1,16 +1,18 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
-
 import {
-    ArrowLeft,
     Store,
     Search,
     RefreshCw,
     Eye,
-    Power
+    Power,
+    CheckCircle2,
+    XCircle
 } from "lucide-react";
+import { adminApi } from "../services/api";
+import AdminLayout from "../components/AdminLayout";
+import StatusBadge from "../components/StatusBadge";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function AllMerchants() {
     const navigate = useNavigate();
@@ -19,291 +21,321 @@ function AllMerchants() {
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
     const [loading, setLoading] = useState(true);
+    const [actionId, setActionId] = useState(null);
+    const [feedback, setFeedback] = useState(null);
     const [error, setError] = useState("");
 
-    const fetchMerchants = async () => {
+    const fetchMerchants = useCallback(async () => {
         try {
             setLoading(true);
             setError("");
-
-            const token = sessionStorage.getItem("admin_access_token");
-
-            if (!token) {
-                navigate("/admin/login");
-                return;
-            }
-
-            const response = await axios.get(
-                "http://127.0.0.1:5000/api/admin/merchants",
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
-                }
-            );
-
+            const response = await adminApi.get("/admin/merchants");
             setMerchants(response.data.merchants || []);
-
         } catch (err) {
-            if (
-                err.response?.status === 401 ||
-                err.response?.status === 403
-            ) {
+            if (err.response?.status === 401 || err.response?.status === 403) {
                 sessionStorage.removeItem("admin_access_token");
                 navigate("/admin/login");
                 return;
             }
-
-            setError(
-                err.response?.data?.error ||
-                "Unable to load merchants."
-            );
+            setError(err.response?.data?.error || "Unable to load merchants.");
         } finally {
             setLoading(false);
         }
-    };
+    }, [navigate]);
 
-    // ACTIVATE / DEACTIVATE MERCHANT
+    useEffect(() => {
+        let active = true;
+        const token = sessionStorage.getItem("admin_access_token");
+        if (!token) {
+            navigate("/admin/login");
+            return;
+        }
+
+        adminApi
+            .get("/admin/merchants")
+            .then((res) => {
+                if (active) setMerchants(res.data.merchants || []);
+            })
+            .catch((err) => {
+                if (!active) return;
+                if (err.response?.status === 401 || err.response?.status === 403) {
+                    sessionStorage.removeItem("admin_access_token");
+                    navigate("/admin/login");
+                    return;
+                }
+                setError(err.response?.data?.error || "Unable to load merchants.");
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [navigate]);
 
     const toggleMerchantStatus = async (merchant) => {
-        const newStatus =
-            merchant.status === "active" ? "inactive" : "active";
-
-        const confirmed = window.confirm(
-            `Are you sure you want to ${newStatus === "active" ? "activate" : "deactivate"} this merchant?`
-        );
-
-        if (!confirmed) return;
+        const newStatus = merchant.status === "active" ? "inactive" : "active";
 
         try {
-            const token = sessionStorage.getItem("admin_access_token");
+            setActionId(merchant.id);
+            setFeedback(null);
+            setError("");
 
-            await axios.put(
-                `http://127.0.0.1:5000/api/admin/merchants/${merchant.id}/status`,
-                {
-                    status: newStatus
-                },
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`
-                    }
-                }
-            );
+            await adminApi.put(`/admin/merchants/${merchant.id}/status`, {
+                status: newStatus
+            });
 
             setMerchants((prev) =>
                 prev.map((item) =>
-                    item.id === merchant.id
-                        ? { ...item, status: newStatus }
-                        : item
+                    item.id === merchant.id ? { ...item, status: newStatus } : item
                 )
             );
 
+            setFeedback({
+                type: "success",
+                message: `${merchant.trade_name || "Merchant"} marked as ${newStatus}.`
+            });
         } catch (err) {
-            alert(
-                err.response?.data?.error ||
-                "Unable to update merchant status."
-            );
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                sessionStorage.removeItem("admin_access_token");
+                navigate("/admin/login");
+                return;
+            }
+            setError(err.response?.data?.error || "Unable to update merchant status.");
+        } finally {
+            setActionId(null);
         }
     };
 
-    useEffect(() => {
-        fetchMerchants();
-    }, []);
+    const handleMerchantDecision = async (merchant, action) => {
+        try {
+            setActionId(merchant.id);
+            setFeedback(null);
+            setError("");
+
+            const response = await adminApi.post(
+                `/admin/merchants/${merchant.id}/${action}`,
+                {}
+            );
+
+            const nextStatus = action === "approve" ? "active" : "rejected";
+            setMerchants((prev) =>
+                prev.map((item) =>
+                    item.id === merchant.id ? { ...item, status: nextStatus } : item
+                )
+            );
+
+            setFeedback({
+                type: action === "approve" ? "success" : "warning",
+                message:
+                    response.data?.message ||
+                    `Merchant ${action === "approve" ? "approved" : "rejected"}.`
+            });
+        } catch (err) {
+            if (err.response?.status === 401 || err.response?.status === 403) {
+                sessionStorage.removeItem("admin_access_token");
+                navigate("/admin/login");
+                return;
+            }
+            setError(err.response?.data?.error || `Unable to ${action} merchant.`);
+        } finally {
+            setActionId(null);
+        }
+    };
 
     const filteredMerchants = merchants.filter((merchant) => {
         const searchText = search.toLowerCase();
-
         const matchesSearch =
             (merchant.owner_name || "").toLowerCase().includes(searchText) ||
             (merchant.email || "").toLowerCase().includes(searchText) ||
             (merchant.legal_name || "").toLowerCase().includes(searchText) ||
             (merchant.trade_name || "").toLowerCase().includes(searchText);
-
         const matchesStatus =
-            statusFilter === "all" ||
-            merchant.status === statusFilter;
-
+            statusFilter === "all" || merchant.status === statusFilter;
         return matchesSearch && matchesStatus;
     });
 
-    const getStatusClass = (status) => {
-        if (status === "active") return "merchant-status-active";
-        if (status === "under_review") return "merchant-status-pending";
-        return "merchant-status-other";
-    };
-
     return (
-        <div className="all-merchants-page">
-
-            <header className="all-merchants-header">
-
+        <AdminLayout>
+            <div className="page-head">
+                <div>
+                    <h1>All Merchants</h1>
+                    <p>Search, inspect, approve, reject, or toggle merchant store status.</p>
+                </div>
                 <button
-                    className="merchant-back-button"
-                    onClick={() => navigate("/admin/dashboard")}
-                >
-                    <ArrowLeft size={18} />
-                    Back to Dashboard
-                </button>
-
-                <button
-                    className="merchant-refresh-button"
+                    type="button"
+                    className="btn btn-secondary"
                     onClick={fetchMerchants}
+                    disabled={loading}
                 >
                     <RefreshCw size={16} />
                     Refresh
                 </button>
+            </div>
 
-            </header>
+            {feedback && (
+                <FeedbackBanner
+                    type={feedback.type}
+                    message={feedback.message}
+                    onDismiss={() => setFeedback(null)}
+                />
+            )}
 
-            <main className="all-merchants-content">
+            {error && (
+                <FeedbackBanner
+                    type="error"
+                    message={error}
+                    onDismiss={() => setError("")}
+                />
+            )}
 
-                <div className="all-merchants-title">
-                    <div className="all-merchants-icon">
-                        <Store size={25} />
-                    </div>
-
-                    <div>
-                        <h1>All Merchants</h1>
-                        <p>View and manage registered merchants.</p>
-                    </div>
-                </div>
-
-                <div className="merchant-summary">
-                    <div>
-                        <p>Total Merchants</p>
-                        <h2>{merchants.length}</h2>
-                    </div>
-                </div>
-
-                <div className="merchant-filters">
-
-                    <div className="merchant-search">
-                        <Search size={18} />
-
+            <section className="card card-pad">
+                <div className="filter-bar">
+                    <div className="input-icon-wrap">
+                        <Search size={17} />
                         <input
                             type="text"
-                            placeholder="Search merchant, email or business..."
+                            className="form-input"
+                            placeholder="Search by owner, email, legal or trade name..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                         />
                     </div>
 
                     <select
+                        className="form-select"
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
                     >
-                        <option value="all">All Statuses</option>
+                        <option value="all">All Statuses ({merchants.length})</option>
                         <option value="registered">Registered</option>
                         <option value="details_complete">Details Complete</option>
                         <option value="under_review">Under Review</option>
                         <option value="active">Active</option>
                         <option value="inactive">Inactive</option>
+                        <option value="rejected">Rejected</option>
                     </select>
-
                 </div>
 
-                {error && (
-                    <p className="admin-dashboard-error">{error}</p>
-                )}
-
                 {loading ? (
-                    <div className="admin-loading">
-                        Loading merchants...
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                        {Array.from({ length: 4 }).map((_, i) => (
+                            <div key={i} className="skeleton" style={{ height: 52 }} />
+                        ))}
                     </div>
                 ) : filteredMerchants.length === 0 ? (
-                    <div className="admin-empty">
-                        <Store size={30} />
+                    <div className="empty-state-card">
+                        <div className="empty-state-icon"><Store size={28} /></div>
                         <h3>No merchants found</h3>
-                        <p>Try changing your search or status filter.</p>
+                        <p>Try adjusting your search text or status filter.</p>
                     </div>
                 ) : (
-                    <div className="all-merchants-table-wrapper">
-
-                        <table className="all-merchants-table">
-
+                    <div className="table-wrap">
+                        <table className="data-table">
                             <thead>
                                 <tr>
                                     <th>Merchant</th>
                                     <th>Business Name</th>
-                                    <th>Email</th>
-                                    <th>Phone</th>
+                                    <th>Email &amp; Phone</th>
                                     <th>Status</th>
-                                    <th>Action</th>
+                                    <th>Actions</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {filteredMerchants.map((merchant) => (
                                     <tr key={merchant.id}>
-
                                         <td>
-                                            <strong>
+                                            <span className="cell-primary">
                                                 {merchant.owner_name || "—"}
-                                            </strong>
-                                            <small>
-                                                ID: {merchant.id}
-                                            </small>
+                                            </span>
+                                            <span className="cell-sub tabular">ID #{merchant.id}</span>
                                         </td>
-
                                         <td>
-                                            {merchant.legal_name ||
-                                                merchant.trade_name || "—"}
+                                            <span className="cell-primary">
+                                                {merchant.trade_name || merchant.legal_name || "—"}
+                                            </span>
+                                            <span className="cell-sub">{merchant.legal_name}</span>
                                         </td>
-
-                                        <td>{merchant.email || "—"}</td>
-
                                         <td>
-                                            {merchant.support_phone || "—"}
-                                        </td>
-
-                                        <td>
-                                            <span className={getStatusClass(merchant.status)}>
-                                                {(merchant.status || "unknown").replaceAll("_", " ")}
+                                            <span className="cell-primary">{merchant.email || "—"}</span>
+                                            <span className="cell-sub">
+                                                {merchant.support_phone || "—"}
                                             </span>
                                         </td>
-
                                         <td>
-                                            <div className="merchant-action-buttons">
-
+                                            <StatusBadge status={merchant.status} />
+                                        </td>
+                                        <td>
+                                            <div className="row-actions">
                                                 <button
-                                                    className="merchant-view-button"
+                                                    type="button"
+                                                    className="btn btn-secondary btn-sm"
                                                     onClick={() =>
                                                         navigate(`/admin/merchants/${merchant.id}`)
                                                     }
                                                 >
-                                                    <Eye size={16} />
-                                                    View Details
+                                                    <Eye size={14} />
+                                                    Details
                                                 </button>
+
+                                                {merchant.status === "under_review" && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-success btn-sm"
+                                                            disabled={actionId === merchant.id}
+                                                            onClick={() =>
+                                                                handleMerchantDecision(merchant, "approve")
+                                                            }
+                                                        >
+                                                            <CheckCircle2 size={14} />
+                                                            Approve
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-danger btn-sm"
+                                                            disabled={actionId === merchant.id}
+                                                            onClick={() =>
+                                                                handleMerchantDecision(merchant, "reject")
+                                                            }
+                                                        >
+                                                            <XCircle size={14} />
+                                                            Reject
+                                                        </button>
+                                                    </>
+                                                )}
 
                                                 {(merchant.status === "active" ||
                                                     merchant.status === "inactive") && (
                                                     <button
-                                                        className="merchant-toggle-button"
-                                                        onClick={() =>
-                                                            toggleMerchantStatus(merchant)
-                                                        }
+                                                        type="button"
+                                                        className={`btn btn-sm ${
+                                                            merchant.status === "active"
+                                                                ? "btn-danger"
+                                                                : "btn-success"
+                                                        }`}
+                                                        disabled={actionId === merchant.id}
+                                                        onClick={() => toggleMerchantStatus(merchant)}
                                                     >
-                                                        <Power size={15} />
-                                                        {merchant.status === "active"
-                                                            ? "Deactivate"
-                                                            : "Activate"}
+                                                        <Power size={14} />
+                                                        {actionId === merchant.id
+                                                            ? "Updating..."
+                                                            : merchant.status === "active"
+                                                                ? "Deactivate"
+                                                                : "Activate"}
                                                     </button>
                                                 )}
-
                                             </div>
                                         </td>
-
                                     </tr>
                                 ))}
                             </tbody>
-
                         </table>
-
                     </div>
                 )}
-
-            </main>
-        </div>
+            </section>
+        </AdminLayout>
     );
 }
 

@@ -1,10 +1,19 @@
 
+import math
+import re
+
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from app.models import db, Merchant, DeliveryRule, ReturnRule
 
 rules_bp = Blueprint("rules", __name__)
+
+PIN_REGEX = re.compile(r"^[1-9][0-9]{5}$")
+
+
+def _error(msg, status=400):
+    return jsonify({"error": msg, "message": msg}), status
 
 
 def get_current_merchant():
@@ -54,41 +63,44 @@ def add_delivery_rule():
     if not merchant:
         return jsonify({"message": "Merchant not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
 
     pin_code = str(data.get("area_pin_code", "")).strip()
     delivery_days = data.get("delivery_days")
     delivery_charge = data.get("delivery_charge")
 
     if not pin_code or delivery_days is None or delivery_charge is None:
-        return jsonify({
-            "message": "All delivery fields are required"
-        }), 400
+        return _error("All delivery fields are required", 400)
 
-    if len(pin_code) != 6 or not pin_code.isdigit():
-        return jsonify({"message": "Enter a valid 6-digit PIN code"}), 400
+    if not PIN_REGEX.match(pin_code):
+        return _error("Enter a valid 6-digit PIN code", 400)
+
+    if isinstance(delivery_days, bool) or isinstance(delivery_charge, bool):
+        return _error("Invalid delivery days or delivery charge", 400)
 
     try:
         delivery_days = int(delivery_days)
         delivery_charge = float(delivery_charge)
 
-        if delivery_days <= 0 or delivery_charge < 0:
+        if delivery_days <= 0 or not math.isfinite(delivery_charge) or delivery_charge < 0:
             raise ValueError()
 
     except (ValueError, TypeError):
-        return jsonify({
-            "message": "Invalid delivery days or delivery charge"
-        }), 400
+        return _error("Invalid delivery days or delivery charge", 400)
 
     rule = DeliveryRule(
         merchant_id=merchant.id,
         area_pin_code=pin_code,
         delivery_days=delivery_days,
-        delivery_charge=delivery_charge
+        delivery_charge=round(delivery_charge, 2)
     )
 
-    db.session.add(rule)
-    db.session.commit()
+    try:
+        db.session.add(rule)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return _error("Unable to save delivery rule", 500)
 
     return jsonify({
         "message": "Delivery rule added successfully",
@@ -117,37 +129,42 @@ def update_delivery_rule(rule_id):
     if not rule:
         return jsonify({"message": "Delivery rule not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
 
     pin_code = str(
         data.get("area_pin_code", rule.area_pin_code)
     ).strip()
 
-    try:
-        delivery_days = int(
-            data.get("delivery_days", rule.delivery_days)
-        )
+    raw_days = data.get("delivery_days", rule.delivery_days)
+    raw_charge = data.get("delivery_charge", rule.delivery_charge)
 
-        delivery_charge = float(
-            data.get("delivery_charge", rule.delivery_charge)
-        )
+    if isinstance(raw_days, bool) or isinstance(raw_charge, bool):
+        return _error("Invalid delivery rule details", 400)
+
+    try:
+        delivery_days = int(raw_days)
+        delivery_charge = float(raw_charge)
 
         if (
-            len(pin_code) != 6
-            or not pin_code.isdigit()
+            not PIN_REGEX.match(pin_code)
             or delivery_days <= 0
+            or not math.isfinite(delivery_charge)
             or delivery_charge < 0
         ):
             raise ValueError()
 
     except (ValueError, TypeError):
-        return jsonify({"message": "Invalid delivery rule details"}), 400
+        return _error("Invalid delivery rule details", 400)
 
     rule.area_pin_code = pin_code
     rule.delivery_days = delivery_days
-    rule.delivery_charge = delivery_charge
+    rule.delivery_charge = round(delivery_charge, 2)
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return _error("Unable to update delivery rule", 500)
 
     return jsonify({"message": "Delivery rule updated successfully"}), 200
 
@@ -210,15 +227,17 @@ def add_return_rule():
     if not merchant:
         return jsonify({"message": "Merchant not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
 
     return_days = data.get("return_days")
-    conditions = str(data.get("conditions", "")).strip()
+    raw_conditions = data.get("conditions", "")
+    conditions = raw_conditions.strip() if isinstance(raw_conditions, str) else ""
 
     if return_days is None or not conditions:
-        return jsonify({
-            "message": "All return fields are required"
-        }), 400
+        return _error("All return fields are required", 400)
+
+    if isinstance(return_days, bool):
+        return _error("Invalid return days", 400)
 
     try:
         return_days = int(return_days)
@@ -227,7 +246,7 @@ def add_return_rule():
             raise ValueError()
 
     except (ValueError, TypeError):
-        return jsonify({"message": "Invalid return days"}), 400
+        return _error("Invalid return days", 400)
 
     rule = ReturnRule(
         merchant_id=merchant.id,
@@ -235,8 +254,12 @@ def add_return_rule():
         conditions=conditions
     )
 
-    db.session.add(rule)
-    db.session.commit()
+    try:
+        db.session.add(rule)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return _error("Unable to save return rule", 500)
 
     return jsonify({
         "message": "Return rule added successfully",
@@ -264,27 +287,32 @@ def update_return_rule(rule_id):
     if not rule:
         return jsonify({"message": "Return rule not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
+
+    raw_days = data.get("return_days", rule.return_days)
+    raw_conditions = data.get("conditions", rule.conditions)
+
+    if isinstance(raw_days, bool) or not isinstance(raw_conditions, str):
+        return _error("Invalid return rule details", 400)
 
     try:
-        return_days = int(
-            data.get("return_days", rule.return_days)
-        )
-
-        conditions = str(
-            data.get("conditions", rule.conditions)
-        ).strip()
+        return_days = int(raw_days)
+        conditions = raw_conditions.strip()
 
         if return_days < 0 or not conditions:
             raise ValueError()
 
     except (ValueError, TypeError):
-        return jsonify({"message": "Invalid return rule details"}), 400
+        return _error("Invalid return rule details", 400)
 
     rule.return_days = return_days
     rule.conditions = conditions
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return _error("Unable to update return rule", 500)
 
     return jsonify({"message": "Return rule updated successfully"}), 200
 

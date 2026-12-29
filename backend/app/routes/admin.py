@@ -6,9 +6,49 @@ from flask_jwt_extended import (
     get_jwt_identity
 )
 
-from app.models import db, User, Merchant,Organization,DeliveryRule,ReturnRule
+from app.models import (
+    db,
+    User,
+    Merchant,
+    Organization,
+    DeliveryRule,
+    ReturnRule,
+    Product,
+    Order
+)
+from app.services.recommendation_engine import invalidate_recommendation_cache
 
 admin_bp = Blueprint("admin", __name__)
+
+
+def _require_admin():
+    """Verify the current JWT belongs to a platform_operator user."""
+    try:
+        user_id = int(get_jwt_identity())
+    except (TypeError, ValueError):
+        return None, (jsonify({"error": "Invalid authentication token"}), 401)
+
+    user = db.session.get(User, user_id)
+
+    if not user or user.role != "platform_operator":
+        return None, (jsonify({"error": "Admin access required"}), 403)
+
+    return user, None
+
+
+def _serialize_merchant_summary(merchant, owner):
+    return {
+        "id": merchant.id,
+        "owner_name": owner.name if owner else None,
+        "email": owner.email if owner else None,
+        "legal_name": merchant.legal_name,
+        "trade_name": merchant.trade_name,
+        "address": merchant.address,
+        "pin_code": merchant.pin_code,
+        "support_email": merchant.support_email,
+        "support_phone": merchant.support_phone,
+        "status": merchant.status
+    }
 
 
 # ---------------- ADMIN LOGIN ----------------
@@ -18,8 +58,16 @@ def admin_login():
 
     data = request.get_json(silent=True) or {}
 
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
+    raw_email = data.get("email", "")
+    raw_password = data.get("password", "")
+
+    if not isinstance(raw_email, str) or not isinstance(raw_password, str):
+        return jsonify({
+            "error": "Email and password must be strings"
+        }), 400
+
+    email = raw_email.strip().lower()
+    password = raw_password
 
     if not email or not password:
         return jsonify({
@@ -45,7 +93,9 @@ def admin_login():
     return jsonify({
         "message": "Admin login successful",
         "access_token": access_token,
-        "role": user.role
+        "role": user.role,
+        "name": user.name,
+        "email": user.email
     }), 200
 
 
@@ -55,25 +105,32 @@ def admin_login():
 @jwt_required()
 def admin_dashboard():
 
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
-
-    if not user or user.role != "platform_operator":
-        return jsonify({
-            "error": "Admin access required"
-        }), 403
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
     merchant_counts = {
         "registered": Merchant.query.filter_by(status="registered").count(),
         "details_complete": Merchant.query.filter_by(status="details_complete").count(),
         "under_review": Merchant.query.filter_by(status="under_review").count(),
-        "active": Merchant.query.filter_by(status="active").count()
+        "active": Merchant.query.filter_by(status="active").count(),
+        "inactive": Merchant.query.filter_by(status="inactive").count(),
+        "rejected": Merchant.query.filter_by(status="rejected").count(),
+    }
+    merchant_counts["total"] = Merchant.query.count()
+
+    platform_stats = {
+        "total_products": Product.query.count(),
+        "active_products": Product.query.filter_by(status="active").count(),
+        "total_orders": Order.query.count(),
     }
 
     return jsonify({
         "message": "Admin dashboard data fetched successfully",
-        "merchant_counts": merchant_counts
+        "merchant_counts": merchant_counts,
+        "platform_stats": platform_stats
     }), 200
+
 
 # ---------------- PENDING MERCHANT APPLICATIONS ----------------
 
@@ -81,35 +138,22 @@ def admin_dashboard():
 @jwt_required()
 def pending_merchants():
 
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
-    if not user or user.role != "platform_operator":
-        return jsonify({
-            "error": "Admin access required"
-        }), 403
+    rows = (
+        db.session.query(Merchant, User)
+        .outerjoin(User, Merchant.owner_user_id == User.id)
+        .filter(Merchant.status == "under_review")
+        .order_by(Merchant.id.desc())
+        .all()
+    )
 
-    merchants = Merchant.query.filter_by(
-        status="under_review"
-    ).all()
-
-    merchant_list = []
-
-    for merchant in merchants:
-        owner = db.session.get(User, merchant.owner_user_id)
-
-        merchant_list.append({
-            "id": merchant.id,
-            "owner_name": owner.name if owner else None,
-            "email": owner.email if owner else None,
-            "legal_name": merchant.legal_name,
-            "trade_name": merchant.trade_name,
-            "address": merchant.address,
-            "pin_code": merchant.pin_code,
-            "support_email": merchant.support_email,
-            "support_phone": merchant.support_phone,
-            "status": merchant.status
-        })
+    merchant_list = [
+        _serialize_merchant_summary(merchant, owner)
+        for merchant, owner in rows
+    ]
 
     return jsonify({
         "message": "Pending merchant applications fetched successfully",
@@ -117,41 +161,28 @@ def pending_merchants():
         "merchants": merchant_list
     }), 200
 
+
 # ---------------- ALL MERCHANTS ----------------
 
 @admin_bp.route("/merchants", methods=["GET"])
 @jwt_required()
 def all_merchants():
 
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
-    if not user or user.role != "platform_operator":
-        return jsonify({
-            "error": "Admin access required"
-        }), 403
+    rows = (
+        db.session.query(Merchant, User)
+        .outerjoin(User, Merchant.owner_user_id == User.id)
+        .order_by(Merchant.id.desc())
+        .all()
+    )
 
-    merchants = Merchant.query.order_by(
-        Merchant.id.desc()
-    ).all()
-
-    merchant_list = []
-
-    for merchant in merchants:
-        owner = db.session.get(User, merchant.owner_user_id)
-
-        merchant_list.append({
-            "id": merchant.id,
-            "owner_name": owner.name if owner else None,
-            "email": owner.email if owner else None,
-            "legal_name": merchant.legal_name,
-            "trade_name": merchant.trade_name,
-            "address": merchant.address,
-            "pin_code": merchant.pin_code,
-            "support_email": merchant.support_email,
-            "support_phone": merchant.support_phone,
-            "status": merchant.status
-        })
+    merchant_list = [
+        _serialize_merchant_summary(merchant, owner)
+        for merchant, owner in rows
+    ]
 
     return jsonify({
         "message": "All merchants fetched successfully",
@@ -166,14 +197,9 @@ def all_merchants():
 @jwt_required()
 def approve_merchant(merchant_id):
 
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
-
-    # Only platform operator can approve
-    if not user or user.role != "platform_operator":
-        return jsonify({
-            "error": "Admin access required"
-        }), 403
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
     merchant = db.session.get(Merchant, merchant_id)
 
@@ -191,6 +217,7 @@ def approve_merchant(merchant_id):
     try:
         merchant.status = "active"
         db.session.commit()
+        invalidate_recommendation_cache()
 
         return jsonify({
             "message": "Merchant approved successfully",
@@ -205,24 +232,68 @@ def approve_merchant(merchant_id):
             "error": "Unable to approve merchant"
         }), 500
 
+
+# ---------------- REJECT MERCHANT ----------------
+
+@admin_bp.route("/merchants/<int:merchant_id>/reject", methods=["POST"])
+@jwt_required()
+def reject_merchant(merchant_id):
+
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
+
+    merchant = db.session.get(Merchant, merchant_id)
+
+    if not merchant:
+        return jsonify({
+            "error": "Merchant not found"
+        }), 404
+
+    if merchant.status != "under_review":
+        return jsonify({
+            "error": "Only merchants under review can be rejected",
+            "current_status": merchant.status
+        }), 400
+
+    try:
+        merchant.status = "rejected"
+        db.session.commit()
+        invalidate_recommendation_cache()
+
+        return jsonify({
+            "message": "Merchant application rejected",
+            "merchant_id": merchant.id,
+            "status": merchant.status
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Unable to reject merchant"
+        }), 500
+
+
 # ---------------- GET MERCHANT DETAILS ----------------
 
 @admin_bp.route("/merchants/<int:merchant_id>", methods=["GET"])
 @jwt_required()
 def get_merchant_details(merchant_id):
 
-    user_id = int(get_jwt_identity())
-    admin = db.session.get(User, user_id)
-
-    if not admin or admin.role != "platform_operator":
-        return jsonify({"error": "Admin access required"}), 403
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
     merchant = db.session.get(Merchant, merchant_id)
 
     if not merchant:
         return jsonify({"error": "Merchant not found"}), 404
 
-    owner = db.session.get(User, merchant.owner_user_id)
+    owner = (
+        db.session.get(User, merchant.owner_user_id)
+        if merchant.owner_user_id else None
+    )
 
     organization = db.session.get(
         Organization,
@@ -236,6 +307,15 @@ def get_merchant_details(merchant_id):
     return_rule = ReturnRule.query.filter_by(
         merchant_id=merchant.id
     ).first()
+
+    total_products = Product.query.filter_by(
+        merchant_id=merchant.id
+    ).count()
+
+    active_products = Product.query.filter_by(
+        merchant_id=merchant.id,
+        status="active"
+    ).count()
 
     return jsonify({
         "merchant": {
@@ -251,6 +331,8 @@ def get_merchant_details(merchant_id):
             "support_email": merchant.support_email,
             "support_phone": merchant.support_phone,
             "status": merchant.status,
+            "total_products": total_products,
+            "active_products": active_products,
 
             "delivery_rules": [
                 {
@@ -268,19 +350,16 @@ def get_merchant_details(merchant_id):
         }
     }), 200
 
+
 # ---------------- ACTIVATE / DEACTIVATE MERCHANT ----------------
 
 @admin_bp.route("/merchants/<int:merchant_id>/status", methods=["PUT"])
 @jwt_required()
 def update_merchant_status(merchant_id):
 
-    user_id = int(get_jwt_identity())
-    admin = db.session.get(User, user_id)
-
-    if not admin or admin.role != "platform_operator":
-        return jsonify({
-            "error": "Admin access required"
-        }), 403
+    _, error_response = _require_admin()
+    if error_response:
+        return error_response
 
     merchant = db.session.get(Merchant, merchant_id)
 
@@ -306,6 +385,7 @@ def update_merchant_status(merchant_id):
     try:
         merchant.status = new_status
         db.session.commit()
+        invalidate_recommendation_cache()
 
         return jsonify({
             "message": "Merchant status updated successfully",

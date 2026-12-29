@@ -1,86 +1,72 @@
-
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-
 import {
-    LayoutDashboard,
     Package,
     Upload,
     History,
-    Settings,
     Store,
     TrendingUp,
     ShoppingBag,
     User,
-    Truck
+    Truck,
+    ArrowRight
 } from "lucide-react";
-
 import api from "../services/api";
+import { formatCurrency } from "../utils/cart";
+import MerchantLayout from "../components/MerchantLayout";
+import StatusBadge from "../components/StatusBadge";
 
 function Dashboard() {
     const navigate = useNavigate();
 
     const [totalProducts, setTotalProducts] = useState("--");
-    const [totalUploads, setTotalUploads] = useState("--");
     const [activeProducts, setActiveProducts] = useState("--");
-    const [storeStatus, setStoreStatus] = useState("Loading...");
-
+    const [totalUploads, setTotalUploads] = useState("--");
+    const [storeStatus, setStoreStatus] = useState("loading");
+    const [ownerName, setOwnerName] = useState("Merchant");
+    const [recentOrders, setRecentOrders] = useState([]);
     const [profileCompletion, setProfileCompletion] = useState(null);
     const [completedFields, setCompletedFields] = useState(0);
 
     useEffect(() => {
-        const fetchDashboardData = async () => {
+        let cancelled = false;
 
+        const load = async () => {
             const results = await Promise.allSettled([
                 api.get("/products/"),
                 api.get("/feeds/history"),
-                api.get("/merchants/profile")
+                api.get("/merchants/profile"),
+                api.get("/merchants/orders")
             ]);
 
-            // Products Data
+            if (cancelled) return;
+
             if (results[0].status === "fulfilled") {
-                const productsResponse = results[0].value;
-                const products = productsResponse.data.products || [];
-
+                const products = results[0].value.data.products || [];
                 setTotalProducts(
-                    productsResponse.data.total ?? products.length
+                    results[0].value.data.total_products ?? products.length
                 );
-
                 setActiveProducts(
-                    products.filter(
-                        product => product.status === "active"
-                    ).length
+                    products.filter((p) => p.status === "active").length
                 );
-            } else {
-                console.error("Products error:", results[0].reason);
             }
 
-            // Upload History Data
             if (results[1].status === "fulfilled") {
-                const historyResponse = results[1].value;
-                const history = historyResponse.data.history || [];
-
+                const history = results[1].value.data.history || [];
                 setTotalUploads(
-                    historyResponse.data.total_uploads ?? history.length
+                    results[1].value.data.total_uploads ?? history.length
                 );
-            } else {
-                console.error("Upload history error:", results[1].reason);
             }
 
-            // Merchant Profile Data
             if (results[2].status === "fulfilled") {
-                const profileResponse = results[2].value;
+                const pData =
+                    results[2].value.data.profile ||
+                    results[2].value.data.merchant ||
+                    results[2].value.data;
 
-                const profileData =
-                    profileResponse.data.profile ||
-                    profileResponse.data.merchant ||
-                    profileResponse.data;
+                setStoreStatus(pData.status || "unavailable");
+                if (pData.owner_name) setOwnerName(pData.owner_name);
 
-                const status = profileData.status;
-
-                setStoreStatus(status || "Unavailable");
-
-                // Profile Completion
                 const requiredFields = [
                     "owner_name",
                     "email",
@@ -92,304 +78,260 @@ function Dashboard() {
                     "support_email",
                     "support_phone"
                 ];
-
-                const completed = requiredFields.filter(field => {
-                    const value = profileData[field];
-
-                    return (
-                        value !== null &&
-                        value !== undefined &&
-                        String(value).trim() !== ""
-                    );
+                const completed = requiredFields.filter((f) => {
+                    const val = pData[f];
+                    return val !== null && val !== undefined && String(val).trim() !== "";
                 }).length;
 
-                const percentage = Math.round(
-                    (completed / requiredFields.length) * 100
-                );
-
                 setCompletedFields(completed);
-                setProfileCompletion(percentage);
-
+                setProfileCompletion(Math.round((completed / requiredFields.length) * 100));
             } else {
-                console.error(
-                    "Merchant profile error:",
-                    results[2].reason
-                );
+                setStoreStatus("unavailable");
+            }
 
-                setStoreStatus("Unavailable");
+            if (results[3].status === "fulfilled") {
+                setRecentOrders((results[3].value.data.orders || []).slice(0, 5));
             }
         };
 
-        fetchDashboardData();
+        load();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     return (
-        <div className="dashboard-container">
-
-            {/* Sidebar */}
-            <aside className="sidebar">
-
-                <div className="sidebar-logo">
-                    <Store size={28} />
-                    <h2>ShopSherpa</h2>
+        <MerchantLayout>
+            <div className="page-head">
+                <div>
+                    <h1>Welcome back, {ownerName}</h1>
+                    <p>Monitor your catalog, incoming orders, and store onboarding.</p>
                 </div>
-
-                <nav className="sidebar-menu">
-
-                    <div
-                        className="menu-item active"
-                        onClick={() => navigate("/dashboard")}
-                    >
-                        <LayoutDashboard size={20} />
-                        <span>Dashboard</span>
-                    </div>
-
-                    <div
-                        className="menu-item"
+                <div className="page-head-actions">
+                    <StatusBadge status={storeStatus} />
+                    <button
+                        type="button"
+                        className="btn btn-primary"
                         onClick={() => navigate("/products")}
                     >
-                        <Package size={20} />
-                        <span>Products</span>
+                        <Package size={16} />
+                        Manage Products
+                    </button>
+                </div>
+            </div>
+
+            {/* KPIs */}
+            <section className="kpi-grid">
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Total Products</span>
+                        <div className="kpi-icon icon-brand">
+                            <Package size={20} />
+                        </div>
                     </div>
+                    <div className="kpi-value tabular">{totalProducts}</div>
+                    <span className="kpi-sub">Items in your catalog</span>
+                </div>
 
-                    {/* Manage Orders */}
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/orders")}
-                    >
-                        <ShoppingBag size={20} />
-                        <span>Manage Orders</span>
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Active Listings</span>
+                        <div className="kpi-icon icon-green">
+                            <TrendingUp size={20} />
+                        </div>
                     </div>
+                    <div className="kpi-value tabular">{activeProducts}</div>
+                    <span className="kpi-sub">Live when store is active</span>
+                </div>
 
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/upload")}
-                    >
-                        <Upload size={20} />
-                        <span>CSV Upload</span>
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">CSV Uploads</span>
+                        <div className="kpi-icon icon-ai">
+                            <Upload size={20} />
+                        </div>
                     </div>
+                    <div className="kpi-value tabular">{totalUploads}</div>
+                    <span className="kpi-sub">Bulk imports processed</span>
+                </div>
 
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/upload-history")}
-                    >
-                        <History size={20} />
-                        <span>Upload History</span>
+                <div className="kpi-card">
+                    <div className="kpi-top">
+                        <span className="kpi-label">Store Status</span>
+                        <div className="kpi-icon icon-amber">
+                            <Store size={20} />
+                        </div>
                     </div>
-
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/rules")}
-                    >
-                        <Truck size={20} />
-                        <span>Delivery & Return Rules</span>
+                    <div style={{ marginTop: 4 }}>
+                        <StatusBadge status={storeStatus} />
                     </div>
+                    <span className="kpi-sub">Admin verification state</span>
+                </div>
+            </section>
 
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/profile")}
-                    >
-                        <User size={20} />
-                        <span>My Profile</span>
-                    </div>
-
-                    <div
-                        className="menu-item"
-                        onClick={() => navigate("/settings")}
-                    >
-                        <Settings size={20} />
-                        <span>Settings</span>
-                    </div>
-
-                </nav>
-            </aside>
-
-            {/* Main Content */}
-            <main className="dashboard-main">
-
-                <header className="dashboard-header">
-
+            {/* Profile Completion */}
+            <section className="card card-pad" style={{ marginBottom: 24 }}>
+                <div className="card-header" style={{ marginBottom: 4 }}>
                     <div>
-                        <h1>Dashboard</h1>
-                        <p>Welcome back to your merchant portal!</p>
-                    </div>
-
-                    <div
-                        className="profile-avatar"
-                        onClick={() => navigate("/profile")}
-                        title="Open Profile"
-                        style={{ cursor: "pointer" }}
-                    >
-                        M
-                    </div>
-
-                </header>
-
-                {/* Statistics */}
-                <section className="stats-grid">
-
-                    <div className="stat-card">
-                        <div className="stat-icon">
-                            <Package />
-                        </div>
-                        <h3>Total Products</h3>
-                        <h2>{totalProducts}</h2>
-                        <p>Products in catalogue</p>
-                    </div>
-
-                    <div className="stat-card">
-                        <div className="stat-icon">
-                            <ShoppingBag />
-                        </div>
-                        <h3>Total Uploads</h3>
-                        <h2>{totalUploads}</h2>
-                        <p>CSV uploads completed</p>
-                    </div>
-
-                    <div className="stat-card">
-                        <div className="stat-icon">
-                            <TrendingUp />
-                        </div>
-                        <h3>Active Products</h3>
-                        <h2>{activeProducts}</h2>
-                        <p>Currently available</p>
-                    </div>
-
-                    <div className="stat-card">
-                        <div className="stat-icon">
-                            <Store />
-                        </div>
-                        <h3>Store Status</h3>
-                        <h2>{storeStatus}</h2>
-                        <p>Current merchant status</p>
-                    </div>
-
-                </section>
-
-                {/* Profile Completion */}
-                <section className="profile-completion-card">
-
-                    <div className="profile-completion-header">
-                        <div>
-                            <h2>Profile Completion</h2>
-                            <p>
-                                Complete your merchant profile
-                                to keep your store information updated.
-                            </p>
-                        </div>
-
-                        <User size={30} />
-                    </div>
-
-                    <div className="profile-progress-info">
-
-                        <span>
-                            {profileCompletion === null
-                                ? "Loading..."
-                                : `${completedFields}/9 fields completed`}
-                        </span>
-
-                        <strong>
-                            {profileCompletion === null
-                                ? "--"
-                                : `${profileCompletion}%`}
-                        </strong>
-
-                    </div>
-
-                    <div className="profile-progress-track">
-                        <div
-                            className="profile-progress-fill"
-                            style={{
-                                width: `${profileCompletion ?? 0}%`
-                            }}
-                        ></div>
-                    </div>
-
-                    <div className="profile-completion-footer">
-
+                        <h2>Profile Completion</h2>
                         <p>
                             {profileCompletion === null
-                                ? "Fetching profile details..."
-                                : profileCompletion === 100
-                                    ? "Your merchant profile is complete!"
-                                    : "Some profile details are still missing."}
+                                ? "Checking your merchant profile..."
+                                : `${completedFields}/9 business fields completed`}
                         </p>
-
-                        <button
-                            onClick={() => navigate("/profile")}
-                        >
-                            Complete Profile
-                        </button>
-
                     </div>
+                    <strong className="tabular" style={{ fontSize: 22, color: "var(--brand)" }}>
+                        {profileCompletion === null ? "--" : `${profileCompletion}%`}
+                    </strong>
+                </div>
 
-                </section>
+                <div className="progress-track">
+                    <div
+                        className="progress-fill"
+                        style={{ width: `${profileCompletion ?? 0}%` }}
+                    />
+                </div>
 
-                {/* Quick Actions */}
-                <section className="quick-actions">
+                <div
+                    style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        flexWrap: "wrap",
+                        marginTop: 8
+                    }}
+                >
+                    <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                        {profileCompletion === 100
+                            ? "All business fields complete! Submit for admin review from your profile."
+                            : "Complete your store details and submit for approval to go live."}
+                    </span>
+                    <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        onClick={() => navigate("/profile")}
+                    >
+                        <User size={15} />
+                        Open Store Profile
+                        <ArrowRight size={14} />
+                    </button>
+                </div>
+            </section>
 
-                    <h2>Quick Actions</h2>
-
-                    <div className="actions-grid">
-
-                        <div
-                            className="action-card"
-                            onClick={() => navigate("/products")}
-                            style={{ cursor: "pointer" }}
-                        >
-                            <Package size={28} />
-                            <h3>Manage Products</h3>
-                            <p>Add, edit and manage your products.</p>
+            {/* Quick Actions */}
+            <section style={{ marginBottom: 24 }}>
+                <h2 style={{ fontSize: 19, marginBottom: 14 }}>Quick Actions</h2>
+                <div className="quick-grid">
+                    <button
+                        type="button"
+                        className="quick-card"
+                        onClick={() => navigate("/products")}
+                    >
+                        <div className="kpi-icon icon-brand">
+                            <Package size={20} />
                         </div>
+                        <h3>Add or Edit Products</h3>
+                        <p>Manage pricing, images, descriptions, and stock levels.</p>
+                    </button>
 
-                        <div
-                            className="action-card"
-                            onClick={() => navigate("/orders")}
-                            style={{ cursor: "pointer" }}
-                        >
-                            <ShoppingBag size={28} />
-                            <h3>Manage Orders</h3>
-                            <p>View customer orders and update order status.</p>
+                    <button
+                        type="button"
+                        className="quick-card"
+                        onClick={() => navigate("/orders")}
+                    >
+                        <div className="kpi-icon icon-green">
+                            <ShoppingBag size={20} />
                         </div>
+                        <h3>Manage Orders</h3>
+                        <p>Update fulfillment status for customer purchases.</p>
+                    </button>
 
-                        <div
-                            className="action-card"
-                            onClick={() => navigate("/upload")}
-                            style={{ cursor: "pointer" }}
-                        >
-                            <Upload size={28} />
-                            <h3>Upload CSV</h3>
-                            <p>Upload multiple products at once.</p>
+                    <button
+                        type="button"
+                        className="quick-card"
+                        onClick={() => navigate("/upload")}
+                    >
+                        <div className="kpi-icon icon-ai">
+                            <Upload size={20} />
                         </div>
+                        <h3>Bulk CSV Upload</h3>
+                        <p>Import hundreds of products in one validated batch.</p>
+                    </button>
 
-                        <div
-                            className="action-card"
-                            onClick={() => navigate("/upload-history")}
-                            style={{ cursor: "pointer" }}
-                        >
-                            <History size={28} />
-                            <h3>Upload History</h3>
-                            <p>View your previous CSV uploads.</p>
+                    <button
+                        type="button"
+                        className="quick-card"
+                        onClick={() => navigate("/rules")}
+                    >
+                        <div className="kpi-icon icon-blue">
+                            <Truck size={20} />
                         </div>
+                        <h3>Delivery &amp; Returns</h3>
+                        <p>Configure PIN code shipping charges and return terms.</p>
+                    </button>
+                </div>
+            </section>
 
+            {/* Recent Activity */}
+            <section className="card card-pad">
+                <div className="card-header">
+                    <div>
+                        <h2>Recent Orders</h2>
+                        <p>Latest customer items assigned to your store</p>
                     </div>
-                </section>
+                    <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => navigate("/orders")}
+                    >
+                        View All
+                    </button>
+                </div>
 
-                {/* Recent Activity */}
-                <section className="recent-activity">
-
-                    <h2>Recent Activity</h2>
-
-                    <div className="activity-empty">
-                        <History size={35} />
-                        <p>No recent activity yet.</p>
+                {recentOrders.length === 0 ? (
+                    <div className="empty-state-card" style={{ padding: "28px 16px" }}>
+                        <History size={24} />
+                        <p>No customer orders yet. Once customers buy your products, they’ll show here.</p>
                     </div>
-
-                </section>
-
-            </main>
-        </div>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Order</th>
+                                    <th>Product</th>
+                                    <th>Customer</th>
+                                    <th>Amount</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {recentOrders.map((order) => (
+                                    <tr key={order.order_item_id}>
+                                        <td className="tabular">#{order.order_id}</td>
+                                        <td>
+                                            <span className="cell-primary">{order.product_name}</span>
+                                            <span className="cell-sub">Qty: {order.quantity}</span>
+                                        </td>
+                                        <td>
+                                            <span className="cell-primary">{order.customer_name}</span>
+                                            <span className="cell-sub">{order.customer_email}</span>
+                                        </td>
+                                        <td className="tabular" style={{ fontWeight: 700 }}>
+                                            {formatCurrency(order.subtotal)}
+                                        </td>
+                                        <td>
+                                            <StatusBadge status={order.status} />
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+        </MerchantLayout>
     );
 }
 

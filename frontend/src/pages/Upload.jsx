@@ -1,22 +1,21 @@
-
-import { useEffect, useState } from "react";
-import { Upload as UploadIcon, FileText, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Upload as UploadIcon, FileText, RefreshCw, AlertCircle, CheckCircle2, Copy } from "lucide-react";
 import api from "../services/api";
+import MerchantLayout from "../components/MerchantLayout";
+import StatusBadge from "../components/StatusBadge";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function Upload() {
     const [file, setFile] = useState(null);
     const [uploading, setUploading] = useState(false);
-    const [message, setMessage] = useState("");
+    const [feedback, setFeedback] = useState(null);
     const [result, setResult] = useState(null);
     const [history, setHistory] = useState([]);
     const [loadingHistory, setLoadingHistory] = useState(true);
 
-    useEffect(() => {
-        fetchHistory();
-    }, []);
-
-    const fetchHistory = async () => {
+    const fetchHistory = useCallback(async () => {
         try {
+            setLoadingHistory(true);
             const response = await api.get("/feeds/history");
             setHistory(response.data.history || []);
         } catch (error) {
@@ -24,18 +23,33 @@ function Upload() {
         } finally {
             setLoadingHistory(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        api.get("/feeds/history")
+            .then((res) => {
+                if (active) setHistory(res.data.history || []);
+            })
+            .catch((err) => console.error("History error:", err))
+            .finally(() => {
+                if (active) setLoadingHistory(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     const handleUpload = async (e) => {
         e.preventDefault();
 
         if (!file) {
-            setMessage("Please select a CSV file.");
+            setFeedback({ type: "warning", message: "Please select a CSV file first." });
             return;
         }
 
         if (!file.name.toLowerCase().endsWith(".csv")) {
-            setMessage("Only CSV files are allowed.");
+            setFeedback({ type: "error", message: "Only .csv files are allowed." });
             return;
         }
 
@@ -43,187 +57,248 @@ function Upload() {
         formData.append("file", file);
 
         setUploading(true);
-        setMessage("");
+        setFeedback(null);
         setResult(null);
 
         try {
-            const response = await api.post(
-                "/feeds/upload",
-                formData,
-                {
-                    headers: {
-                        "Content-Type": "multipart/form-data"
-                    }
-                }
-            );
+            const response = await api.post("/feeds/upload", formData, {
+                headers: { "Content-Type": "multipart/form-data" }
+            });
 
             setResult(response.data);
-            setMessage("CSV uploaded successfully!");
+            setFeedback({
+                type: "success",
+                message: `Processed ${response.data.total_rows ?? 0} row(s): ${response.data.successful_products ?? 0} added.`
+            });
             setFile(null);
-
             e.target.reset();
-
             await fetchHistory();
-
         } catch (error) {
-            console.error(
-                "Upload error:",
-                error.response?.data || error.message
-            );
-
-            setMessage(
-                error.response?.data?.message ||
-                error.response?.data?.error ||
-                "CSV upload failed."
-            );
+            setFeedback({
+                type: "error",
+                message:
+                    error.response?.data?.error ||
+                    error.response?.data?.message ||
+                    "CSV upload failed."
+            });
         } finally {
             setUploading(false);
         }
     };
 
     return (
-        <div className="upload-page">
-
-            <div className="upload-header">
+        <MerchantLayout>
+            <div className="page-head">
                 <div>
-                    <h1>CSV Upload</h1>
-                    <p>Upload multiple products to your catalogue.</p>
+                    <h1>CSV Bulk Upload</h1>
+                    <p>Import multiple products at once with automatic duplicate and schema validation.</p>
                 </div>
-
-                <UploadIcon size={30} />
             </div>
 
-            {/* Upload Form */}
-            <div className="upload-card">
-
-                <div className="upload-icon">
-                    <FileText size={35} />
-                </div>
-
-                <h2>Upload Product CSV</h2>
-
-                <p>
-                    Select a CSV file containing your product details.
-                </p>
-
-                <form onSubmit={handleUpload}>
-
-                    <input
-                        type="file"
-                        accept=".csv"
-                        onChange={(e) => {
-                            setFile(e.target.files[0] || null);
-                            setMessage("");
-                            setResult(null);
-                        }}
-                    />
-
-                    {file && (
-                        <p className="selected-file">
-                            Selected: {file.name}
-                        </p>
-                    )}
-
-                    <button type="submit" disabled={uploading}>
-                        <UploadIcon size={18} />
-                        {uploading ? "Uploading..." : "Upload CSV"}
-                    </button>
-
-                </form>
-
-                {message && (
-                    <p className="upload-message">{message}</p>
-                )}
-
-            </div>
-
-            {/* Upload Result */}
-            {result && (
-                <div className="upload-result">
-
-                    <h2>Upload Results</h2>
-
-                    <div className="upload-stats">
-
-                        <div>
-                            <h3>{result.total_rows ?? 0}</h3>
-                            <p>Total Rows</p>
-                        </div>
-
-                        <div>
-                            <h3>{result.successful_products ?? 0}</h3>
-                            <p>Successful</p>
-                        </div>
-
-                        <div>
-                            <h3>{result.duplicate_products ?? 0}</h3>
-                            <p>Duplicates</p>
-                        </div>
-
-                        <div>
-                            <h3>{result.failed_products ?? 0}</h3>
-                            <p>Failed</p>
-                        </div>
-
-                    </div>
-
-                </div>
+            {feedback && (
+                <FeedbackBanner
+                    type={feedback.type}
+                    message={feedback.message}
+                    onDismiss={() => setFeedback(null)}
+                />
             )}
 
-            {/* Upload History */}
-            <div className="upload-history">
+            <section className="card card-pad" style={{ marginBottom: 24 }}>
+                <div className="card-header">
+                    <div>
+                        <h2>Upload Product Catalog CSV</h2>
+                        <p>
+                            Required columns: <code>name</code>, <code>category</code>,{" "}
+                            <code>price</code>, <code>stock_quantity</code>. Optional:{" "}
+                            <code>description</code>, <code>image_url</code>. Max 5 MB (UTF-8).
+                        </p>
+                    </div>
+                </div>
 
-                <div className="history-header">
-                    <h2>Upload History</h2>
+                <form onSubmit={handleUpload}>
+                    <div className="upload-dropzone">
+                        <div className="kpi-icon icon-ai" style={{ width: 54, height: 54 }}>
+                            <FileText size={26} />
+                        </div>
+                        <div>
+                            <strong style={{ display: "block", fontSize: 16 }}>
+                                {file ? file.name : "Choose a CSV file to upload"}
+                            </strong>
+                            <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                                Duplicates are skipped safely without breaking valid rows.
+                            </span>
+                        </div>
+                        <input
+                            type="file"
+                            accept=".csv"
+                            onChange={(e) => {
+                                setFile(e.target.files[0] || null);
+                                setFeedback(null);
+                                setResult(null);
+                            }}
+                        />
+                        <button
+                            type="submit"
+                            className="btn btn-primary btn-lg"
+                            disabled={uploading}
+                        >
+                            <UploadIcon size={17} />
+                            {uploading ? "Uploading & Validating..." : "Upload CSV"}
+                        </button>
+                    </div>
+                </form>
+            </section>
 
-                    <button onClick={fetchHistory}>
-                        <RefreshCw size={16} />
+            {/* UPLOAD RESULT */}
+            {result && (
+                <section className="card card-pad" style={{ marginBottom: 24 }}>
+                    <div className="card-header">
+                        <h2>Upload Results</h2>
+                    </div>
+
+                    <div className="kpi-grid">
+                        <div className="kpi-card">
+                            <span className="kpi-label">Total Rows</span>
+                            <div className="kpi-value tabular">{result.total_rows ?? 0}</div>
+                        </div>
+                        <div className="kpi-card">
+                            <div className="kpi-top">
+                                <span className="kpi-label">Successful</span>
+                                <CheckCircle2 size={18} color="var(--success)" />
+                            </div>
+                            <div className="kpi-value tabular" style={{ color: "var(--success)" }}>
+                                {result.successful_products ?? 0}
+                            </div>
+                        </div>
+                        <div className="kpi-card">
+                            <div className="kpi-top">
+                                <span className="kpi-label">Duplicates</span>
+                                <Copy size={18} color="var(--warning)" />
+                            </div>
+                            <div className="kpi-value tabular" style={{ color: "var(--warning)" }}>
+                                {result.duplicate_products ?? 0}
+                            </div>
+                        </div>
+                        <div className="kpi-card">
+                            <div className="kpi-top">
+                                <span className="kpi-label">Failed</span>
+                                <AlertCircle size={18} color="var(--danger)" />
+                            </div>
+                            <div className="kpi-value tabular" style={{ color: "var(--danger)" }}>
+                                {result.failed_products ?? 0}
+                            </div>
+                        </div>
+                    </div>
+
+                    {result.duplicate_rows?.length > 0 && (
+                        <div style={{ marginTop: 14 }}>
+                            <h3 style={{ fontSize: 15, marginBottom: 8 }}>Duplicate Rows Skipped</h3>
+                            <div className="table-wrap">
+                                <table className="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Row</th>
+                                            <th>Product Name</th>
+                                            <th>Reason</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {result.duplicate_rows.map((row, idx) => (
+                                            <tr key={idx}>
+                                                <td className="tabular">Row {row.row}</td>
+                                                <td>{row.name}</td>
+                                                <td>{row.message}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    {result.failed_rows?.length > 0 && (
+                        <div style={{ marginTop: 18 }}>
+                            <h3 style={{ fontSize: 15, marginBottom: 8, color: "var(--danger)" }}>
+                                Failed Rows
+                            </h3>
+                            <div className="table-wrap">
+                                <table className="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Row</th>
+                                            <th>Error</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {result.failed_rows.map((row, idx) => (
+                                            <tr key={idx}>
+                                                <td className="tabular">Row {row.row}</td>
+                                                <td>{row.error}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+                </section>
+            )}
+
+            {/* RECENT HISTORY */}
+            <section className="card card-pad">
+                <div className="card-header">
+                    <h2>Recent Upload History</h2>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={fetchHistory}>
+                        <RefreshCw size={15} />
                         Refresh
                     </button>
                 </div>
 
                 {loadingHistory ? (
-                    <p>Loading history...</p>
+                    <div className="skeleton" style={{ height: 64 }} />
                 ) : history.length === 0 ? (
-                    <p>No upload history available.</p>
+                    <div className="empty-state-card" style={{ padding: "28px 16px" }}>
+                        <p>No upload history available yet.</p>
+                    </div>
                 ) : (
-
-                    <div className="history-table-container">
-
-                        <table className="history-table">
-
+                    <div className="table-wrap">
+                        <table className="data-table">
                             <thead>
                                 <tr>
                                     <th>Filename</th>
-                                    <th>Total Rows</th>
-                                    <th>Successful</th>
+                                    <th>Total</th>
+                                    <th>Added</th>
                                     <th>Duplicates</th>
                                     <th>Failed</th>
                                     <th>Status</th>
                                 </tr>
                             </thead>
-
                             <tbody>
                                 {history.map((item) => (
                                     <tr key={item.upload_id}>
-                                        <td>{item.filename}</td>
-                                        <td>{item.total_rows}</td>
-                                        <td>{item.successful_products}</td>
-                                        <td>{item.duplicate_products}</td>
-                                        <td>{item.failed_products}</td>
-                                        <td>{item.status}</td>
+                                        <td>
+                                            <span className="cell-primary">{item.filename}</span>
+                                            <span className="cell-sub">
+                                                {item.uploaded_at
+                                                    ? new Date(item.uploaded_at).toLocaleString()
+                                                    : "—"}
+                                            </span>
+                                        </td>
+                                        <td className="tabular">{item.total_rows}</td>
+                                        <td className="tabular" style={{ color: "var(--success)", fontWeight: 700 }}>
+                                            {item.successful_products}
+                                        </td>
+                                        <td className="tabular">{item.duplicate_products}</td>
+                                        <td className="tabular">{item.failed_products}</td>
+                                        <td><StatusBadge status={item.status} /></td>
                                     </tr>
                                 ))}
                             </tbody>
-
                         </table>
-
                     </div>
                 )}
-
-            </div>
-
-        </div>
+            </section>
+        </MerchantLayout>
     );
 }
 

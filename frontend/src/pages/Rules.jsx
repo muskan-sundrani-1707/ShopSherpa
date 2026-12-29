@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     Truck,
     RotateCcw,
@@ -10,16 +9,16 @@ import {
     Save,
     RefreshCw
 } from "lucide-react";
-
 import api from "../services/api";
+import { formatCurrency } from "../utils/cart";
+import MerchantLayout from "../components/MerchantLayout";
+import FeedbackBanner from "../components/FeedbackBanner";
 
 function Rules() {
     const [deliveryRules, setDeliveryRules] = useState([]);
     const [returnRules, setReturnRules] = useState([]);
-
     const [loading, setLoading] = useState(true);
-    const [message, setMessage] = useState("");
-    const [error, setError] = useState("");
+    const [feedback, setFeedback] = useState(null);
 
     const [deliveryForm, setDeliveryForm] = useState({
         area_pin_code: "",
@@ -34,62 +33,62 @@ function Rules() {
 
     const [editingDeliveryId, setEditingDeliveryId] = useState(null);
     const [editingReturnId, setEditingReturnId] = useState(null);
+    const [confirmDeleteDelivery, setConfirmDeleteDelivery] = useState(null);
+    const [confirmDeleteReturn, setConfirmDeleteReturn] = useState(null);
 
-    // =================================
-    // FETCH ALL RULES
-    // =================================
-
-    const fetchRules = async () => {
+    const fetchRules = useCallback(async () => {
         try {
             setLoading(true);
-            setError("");
-
-            const [deliveryResponse, returnResponse] =
-                await Promise.all([
-                    api.get("/rules/delivery"),
-                    api.get("/rules/return")
-                ]);
-
-            setDeliveryRules(
-                deliveryResponse.data.delivery_rules || []
-            );
-
-            setReturnRules(
-                returnResponse.data.return_rules || []
-            );
-
+            const [deliveryRes, returnRes] = await Promise.all([
+                api.get("/rules/delivery"),
+                api.get("/rules/return")
+            ]);
+            setDeliveryRules(deliveryRes.data.delivery_rules || []);
+            setReturnRules(returnRes.data.return_rules || []);
         } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                "Unable to load rules."
-            );
+            setFeedback({
+                type: "error",
+                message:
+                    err.response?.data?.error ||
+                    err.response?.data?.message ||
+                    "Unable to load rules."
+            });
         } finally {
             setLoading(false);
         }
-    };
-
-    useEffect(() => {
-        fetchRules();
     }, []);
 
-    // =================================
-    // DELIVERY FORM
-    // =================================
-
-    const handleDeliveryChange = (e) => {
-        setDeliveryForm({
-            ...deliveryForm,
-            [e.target.name]: e.target.value
-        });
-    };
+    useEffect(() => {
+        let active = true;
+        Promise.all([api.get("/rules/delivery"), api.get("/rules/return")])
+            .then(([d, r]) => {
+                if (!active) return;
+                setDeliveryRules(d.data.delivery_rules || []);
+                setReturnRules(r.data.return_rules || []);
+            })
+            .catch((err) => {
+                if (active) {
+                    setFeedback({
+                        type: "error",
+                        message:
+                            err.response?.data?.error ||
+                            err.response?.data?.message ||
+                            "Unable to load rules."
+                    });
+                }
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     const handleDeliverySubmit = async (e) => {
         e.preventDefault();
-
         try {
-            setError("");
-            setMessage("");
-
+            setFeedback(null);
             const payload = {
                 area_pin_code: deliveryForm.area_pin_code,
                 delivery_days: Number(deliveryForm.delivery_days),
@@ -97,307 +96,214 @@ function Rules() {
             };
 
             if (editingDeliveryId) {
-                await api.put(
-                    `/rules/delivery/${editingDeliveryId}`,
-                    payload
-                );
-
-                setMessage("Delivery rule updated successfully!");
+                await api.put(`/rules/delivery/${editingDeliveryId}`, payload);
+                setFeedback({ type: "success", message: "Delivery rule updated!" });
             } else {
                 await api.post("/rules/delivery", payload);
-
-                setMessage("Delivery rule added successfully!");
+                setFeedback({ type: "success", message: "Delivery rule added!" });
             }
 
-            setDeliveryForm({
-                area_pin_code: "",
-                delivery_days: "",
-                delivery_charge: ""
-            });
-
+            setDeliveryForm({ area_pin_code: "", delivery_days: "", delivery_charge: "" });
             setEditingDeliveryId(null);
-
             await fetchRules();
-
         } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                "Unable to save delivery rule."
-            );
+            setFeedback({
+                type: "error",
+                message:
+                    err.response?.data?.error ||
+                    err.response?.data?.message ||
+                    "Unable to save delivery rule."
+            });
         }
-    };
-
-    const editDeliveryRule = (rule) => {
-        setDeliveryForm({
-            area_pin_code: rule.area_pin_code,
-            delivery_days: rule.delivery_days,
-            delivery_charge: rule.delivery_charge
-        });
-
-        setEditingDeliveryId(rule.id);
-        setMessage("");
-        setError("");
-    };
-
-    const deleteDeliveryRule = async (id) => {
-        if (!window.confirm("Are you sure you want to delete this delivery rule?")) {
-            return;
-        }
-
-        try {
-            setError("");
-            await api.delete(`/rules/delivery/${id}`);
-
-            setMessage("Delivery rule deleted successfully!");
-            await fetchRules();
-
-        } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                "Unable to delete delivery rule."
-            );
-        }
-    };
-
-    // =================================
-    // RETURN FORM
-    // =================================
-
-    const handleReturnChange = (e) => {
-        setReturnForm({
-            ...returnForm,
-            [e.target.name]: e.target.value
-        });
     };
 
     const handleReturnSubmit = async (e) => {
         e.preventDefault();
-
         try {
-            setError("");
-            setMessage("");
-
+            setFeedback(null);
             const payload = {
                 return_days: Number(returnForm.return_days),
                 conditions: returnForm.conditions
             };
 
             if (editingReturnId) {
-                await api.put(
-                    `/rules/return/${editingReturnId}`,
-                    payload
-                );
-
-                setMessage("Return rule updated successfully!");
+                await api.put(`/rules/return/${editingReturnId}`, payload);
+                setFeedback({ type: "success", message: "Return rule updated!" });
             } else {
                 await api.post("/rules/return", payload);
-
-                setMessage("Return rule added successfully!");
+                setFeedback({ type: "success", message: "Return rule added!" });
             }
 
-            setReturnForm({
-                return_days: "",
-                conditions: ""
-            });
-
+            setReturnForm({ return_days: "", conditions: "" });
             setEditingReturnId(null);
-
             await fetchRules();
-
         } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                "Unable to save return rule."
-            );
+            setFeedback({
+                type: "error",
+                message:
+                    err.response?.data?.error ||
+                    err.response?.data?.message ||
+                    "Unable to save return rule."
+            });
         }
     };
 
-    const editReturnRule = (rule) => {
-        setReturnForm({
-            return_days: rule.return_days,
-            conditions: rule.conditions
-        });
-
-        setEditingReturnId(rule.id);
-        setMessage("");
-        setError("");
-    };
-
-    const deleteReturnRule = async (id) => {
-        if (!window.confirm("Are you sure you want to delete this return rule?")) {
-            return;
-        }
-
+    const deleteDelivery = async (id) => {
         try {
-            setError("");
-            await api.delete(`/rules/return/${id}`);
-
-            setMessage("Return rule deleted successfully!");
+            await api.delete(`/rules/delivery/${id}`);
+            setConfirmDeleteDelivery(null);
+            setFeedback({ type: "success", message: "Delivery rule deleted." });
             await fetchRules();
-
         } catch (err) {
-            setError(
-                err.response?.data?.message ||
-                "Unable to delete return rule."
-            );
+            setFeedback({
+                type: "error",
+                message:
+                    err.response?.data?.error ||
+                    err.response?.data?.message ||
+                    "Unable to delete delivery rule."
+            });
         }
     };
 
-    // =================================
-    // CANCEL EDITING
-    // =================================
-
-    const cancelDeliveryEdit = () => {
-        setEditingDeliveryId(null);
-
-        setDeliveryForm({
-            area_pin_code: "",
-            delivery_days: "",
-            delivery_charge: ""
-        });
+    const deleteReturn = async (id) => {
+        try {
+            await api.delete(`/rules/return/${id}`);
+            setConfirmDeleteReturn(null);
+            setFeedback({ type: "success", message: "Return rule deleted." });
+            await fetchRules();
+        } catch (err) {
+            setFeedback({
+                type: "error",
+                message:
+                    err.response?.data?.error ||
+                    err.response?.data?.message ||
+                    "Unable to delete return rule."
+            });
+        }
     };
-
-    const cancelReturnEdit = () => {
-        setEditingReturnId(null);
-
-        setReturnForm({
-            return_days: "",
-            conditions: ""
-        });
-    };
-
-    // =================================
-    // UI
-    // =================================
 
     return (
-        <div className="rules-page">
-
-            <div className="rules-header">
+        <MerchantLayout>
+            <div className="page-head">
                 <div>
-                    <h1>Delivery & Return Rules</h1>
-                    <p>Manage your store's delivery and return policies.</p>
+                    <h1>Delivery &amp; Return Rules</h1>
+                    <p>Configure PIN code shipping timelines, charges, and return conditions.</p>
                 </div>
-
                 <button
-                    className="rules-refresh-btn"
+                    type="button"
+                    className="btn btn-secondary"
                     onClick={fetchRules}
+                    disabled={loading}
                 >
                     <RefreshCw size={16} />
                     Refresh
                 </button>
             </div>
 
-            {message && (
-                <div className="rules-success">
-                    {message}
-                </div>
-            )}
-
-            {error && (
-                <div className="rules-error">
-                    {error}
-                </div>
+            {feedback && (
+                <FeedbackBanner
+                    type={feedback.type}
+                    message={feedback.message}
+                    onDismiss={() => setFeedback(null)}
+                />
             )}
 
             {loading ? (
-                <p className="rules-loading">Loading rules...</p>
+                <div className="skeleton" style={{ height: 220 }} />
             ) : (
                 <>
                     {/* DELIVERY RULES */}
-
-                    <section className="rules-section">
-
-                        <div className="rules-section-header">
-                            <div className="rules-icon">
-                                <Truck size={25} />
-                            </div>
-
-                            <div>
-                                <h2>Delivery Rules</h2>
-                                <p>Manage PIN code-wise delivery charges and time.</p>
+                    <section className="card card-pad" style={{ marginBottom: 24 }}>
+                        <div className="card-header">
+                            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                                <div className="kpi-icon icon-blue"><Truck size={20} /></div>
+                                <div>
+                                    <h2>Delivery Rules</h2>
+                                    <p>Define PIN code-wise delivery charges and SLA days.</p>
+                                </div>
                             </div>
                         </div>
 
-                        <form
-                            className="rules-form"
-                            onSubmit={handleDeliverySubmit}
-                        >
-                            <div className="rules-form-grid">
-
-                                <div className="rules-field">
-                                    <label>Area PIN Code</label>
+                        <form onSubmit={handleDeliverySubmit} style={{ marginBottom: 22 }}>
+                            <div className="form-grid-3">
+                                <div className="form-group">
+                                    <label className="form-label">Area PIN Code</label>
                                     <input
                                         type="text"
-                                        name="area_pin_code"
-                                        placeholder="Enter 6-digit PIN code"
+                                        className="form-input tabular"
+                                        placeholder="400001"
+                                        maxLength={6}
                                         value={deliveryForm.area_pin_code}
-                                        onChange={handleDeliveryChange}
-                                        maxLength="6"
-                                        pattern="[0-9]{6}"
+                                        onChange={(e) => {
+                                            if (/^\d{0,6}$/.test(e.target.value)) {
+                                                setDeliveryForm({
+                                                    ...deliveryForm,
+                                                    area_pin_code: e.target.value
+                                                });
+                                            }
+                                        }}
                                         required
                                     />
                                 </div>
-
-                                <div className="rules-field">
-                                    <label>Delivery Days</label>
+                                <div className="form-group">
+                                    <label className="form-label">Delivery Days</label>
                                     <input
                                         type="number"
-                                        name="delivery_days"
-                                        placeholder="Enter delivery days"
-                                        value={deliveryForm.delivery_days}
-                                        onChange={handleDeliveryChange}
                                         min="1"
+                                        className="form-input tabular"
+                                        placeholder="3"
+                                        value={deliveryForm.delivery_days}
+                                        onChange={(e) =>
+                                            setDeliveryForm({
+                                                ...deliveryForm,
+                                                delivery_days: e.target.value
+                                            })
+                                        }
                                         required
                                     />
                                 </div>
-
-                                <div className="rules-field">
-                                    <label>Delivery Charge (₹)</label>
+                                <div className="form-group">
+                                    <label className="form-label">Delivery Charge (₹)</label>
                                     <input
                                         type="number"
-                                        name="delivery_charge"
-                                        placeholder="Enter delivery charge"
-                                        value={deliveryForm.delivery_charge}
-                                        onChange={handleDeliveryChange}
                                         min="0"
                                         step="0.01"
+                                        className="form-input tabular"
+                                        placeholder="0 for Free"
+                                        value={deliveryForm.delivery_charge}
+                                        onChange={(e) =>
+                                            setDeliveryForm({
+                                                ...deliveryForm,
+                                                delivery_charge: e.target.value
+                                            })
+                                        }
                                         required
                                     />
                                 </div>
-
                             </div>
-
-                            <div className="rules-form-actions">
-                                <button type="submit" className="rules-submit-btn">
-                                    {editingDeliveryId ? (
-                                        <>
-                                            <Save size={16} />
-                                            Update Rule
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Plus size={16} />
-                                            Add Delivery Rule
-                                        </>
-                                    )}
+                            <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+                                <button type="submit" className="btn btn-primary btn-sm">
+                                    {editingDeliveryId ? <Save size={15} /> : <Plus size={15} />}
+                                    {editingDeliveryId ? "Update Rule" : "Add Delivery Rule"}
                                 </button>
-
                                 {editingDeliveryId && (
                                     <button
                                         type="button"
-                                        className="rules-cancel-btn"
-                                        onClick={cancelDeliveryEdit}
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => {
+                                            setEditingDeliveryId(null);
+                                            setDeliveryForm({ area_pin_code: "", delivery_days: "", delivery_charge: "" });
+                                        }}
                                     >
-                                        <X size={16} />
+                                        <X size={15} />
                                         Cancel
                                     </button>
                                 )}
                             </div>
                         </form>
 
-                        <div className="rules-table-container">
-                            <table className="rules-table">
+                        <div className="table-wrap">
+                            <table className="data-table">
                                 <thead>
                                     <tr>
                                         <th>PIN Code</th>
@@ -406,41 +312,67 @@ function Rules() {
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
-
                                 <tbody>
                                     {deliveryRules.length === 0 ? (
                                         <tr>
-                                            <td colSpan="4" className="rules-empty">
-                                                No delivery rules found.
+                                            <td colSpan={4} style={{ textAlign: "center", padding: 24 }}>
+                                                No delivery rules added yet.
                                             </td>
                                         </tr>
                                     ) : (
                                         deliveryRules.map((rule) => (
                                             <tr key={rule.id}>
-                                                <td>{rule.area_pin_code}</td>
-                                                <td>{rule.delivery_days} days</td>
-                                                <td>
-                                                    {rule.delivery_charge === 0
+                                                <td className="tabular" style={{ fontWeight: 700 }}>{rule.area_pin_code}</td>
+                                                <td className="tabular">{rule.delivery_days} day(s)</td>
+                                                <td className="tabular">
+                                                    {Number(rule.delivery_charge) === 0
                                                         ? "Free"
-                                                        : `₹${rule.delivery_charge}`}
+                                                        : formatCurrency(rule.delivery_charge)}
                                                 </td>
                                                 <td>
-                                                    <div className="rules-actions">
+                                                    <div className="row-actions">
                                                         <button
-                                                            className="rules-edit-btn"
-                                                            onClick={() => editDeliveryRule(rule)}
-                                                            title="Edit"
+                                                            type="button"
+                                                            className="btn btn-soft btn-sm"
+                                                            onClick={() => {
+                                                                setEditingDeliveryId(rule.id);
+                                                                setDeliveryForm({
+                                                                    area_pin_code: rule.area_pin_code,
+                                                                    delivery_days: rule.delivery_days,
+                                                                    delivery_charge: rule.delivery_charge
+                                                                });
+                                                            }}
                                                         >
-                                                            <Pencil size={16} />
+                                                            <Pencil size={14} />
+                                                            Edit
                                                         </button>
-
-                                                        <button
-                                                            className="rules-delete-btn"
-                                                            onClick={() => deleteDeliveryRule(rule.id)}
-                                                            title="Delete"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        {confirmDeleteDelivery === rule.id ? (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-danger-solid btn-sm"
+                                                                    onClick={() => deleteDelivery(rule.id)}
+                                                                >
+                                                                    Confirm
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-sm"
+                                                                    onClick={() => setConfirmDeleteDelivery(null)}
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-danger btn-sm"
+                                                                onClick={() => setConfirmDeleteDelivery(rule.id)}
+                                                            >
+                                                                <Trash2 size={14} />
+                                                                Delete
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -449,87 +381,79 @@ function Rules() {
                                 </tbody>
                             </table>
                         </div>
-
                     </section>
 
                     {/* RETURN RULES */}
-
-                    <section className="rules-section">
-
-                        <div className="rules-section-header">
-                            <div className="rules-icon return-icon">
-                                <RotateCcw size={25} />
-                            </div>
-
-                            <div>
-                                <h2>Return Rules</h2>
-                                <p>Set return periods and conditions for your products.</p>
+                    <section className="card card-pad">
+                        <div className="card-header">
+                            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                                <div className="kpi-icon icon-ai"><RotateCcw size={20} /></div>
+                                <div>
+                                    <h2>Return Rules</h2>
+                                    <p>Set return windows and eligibility conditions for your store.</p>
+                                </div>
                             </div>
                         </div>
 
-                        <form
-                            className="rules-form"
-                            onSubmit={handleReturnSubmit}
-                        >
-                            <div className="rules-form-grid return-form-grid">
-
-                                <div className="rules-field">
-                                    <label>Return Period (Days)</label>
+                        <form onSubmit={handleReturnSubmit} style={{ marginBottom: 22 }}>
+                            <div className="form-grid-3">
+                                <div className="form-group">
+                                    <label className="form-label">Return Period (Days)</label>
                                     <input
                                         type="number"
-                                        name="return_days"
-                                        placeholder="Enter return days"
-                                        value={returnForm.return_days}
-                                        onChange={handleReturnChange}
                                         min="0"
+                                        className="form-input tabular"
+                                        placeholder="7"
+                                        value={returnForm.return_days}
+                                        onChange={(e) =>
+                                            setReturnForm({
+                                                ...returnForm,
+                                                return_days: e.target.value
+                                            })
+                                        }
                                         required
                                     />
                                 </div>
-
-                                <div className="rules-field conditions-field">
-                                    <label>Return Conditions</label>
-                                    <textarea
-                                        name="conditions"
-                                        placeholder="Enter return conditions..."
+                                <div className="form-group span-2">
+                                    <label className="form-label">Conditions</label>
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        placeholder="e.g. Unused item with original tags and invoice"
                                         value={returnForm.conditions}
-                                        onChange={handleReturnChange}
-                                        rows="3"
+                                        onChange={(e) =>
+                                            setReturnForm({
+                                                ...returnForm,
+                                                conditions: e.target.value
+                                            })
+                                        }
                                         required
                                     />
                                 </div>
-
                             </div>
-
-                            <div className="rules-form-actions">
-                                <button type="submit" className="rules-submit-btn">
-                                    {editingReturnId ? (
-                                        <>
-                                            <Save size={16} />
-                                            Update Rule
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Plus size={16} />
-                                            Add Return Rule
-                                        </>
-                                    )}
+                            <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+                                <button type="submit" className="btn btn-primary btn-sm">
+                                    {editingReturnId ? <Save size={15} /> : <Plus size={15} />}
+                                    {editingReturnId ? "Update Rule" : "Add Return Rule"}
                                 </button>
-
                                 {editingReturnId && (
                                     <button
                                         type="button"
-                                        className="rules-cancel-btn"
-                                        onClick={cancelReturnEdit}
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => {
+                                            setEditingReturnId(null);
+                                            setReturnForm({ return_days: "", conditions: "" });
+                                        }}
                                     >
-                                        <X size={16} />
+                                        <X size={15} />
                                         Cancel
                                     </button>
                                 )}
                             </div>
                         </form>
 
-                        <div className="rules-table-container">
-                            <table className="rules-table">
+                        <div className="table-wrap">
+                            <table className="data-table">
                                 <thead>
                                     <tr>
                                         <th>Return Period</th>
@@ -537,36 +461,63 @@ function Rules() {
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
-
                                 <tbody>
                                     {returnRules.length === 0 ? (
                                         <tr>
-                                            <td colSpan="3" className="rules-empty">
-                                                No return rules found.
+                                            <td colSpan={3} style={{ textAlign: "center", padding: 24 }}>
+                                                No return rules added yet.
                                             </td>
                                         </tr>
                                     ) : (
                                         returnRules.map((rule) => (
                                             <tr key={rule.id}>
-                                                <td>{rule.return_days} days</td>
+                                                <td className="tabular" style={{ fontWeight: 700 }}>
+                                                    {rule.return_days} day(s)
+                                                </td>
                                                 <td>{rule.conditions}</td>
                                                 <td>
-                                                    <div className="rules-actions">
+                                                    <div className="row-actions">
                                                         <button
-                                                            className="rules-edit-btn"
-                                                            onClick={() => editReturnRule(rule)}
-                                                            title="Edit"
+                                                            type="button"
+                                                            className="btn btn-soft btn-sm"
+                                                            onClick={() => {
+                                                                setEditingReturnId(rule.id);
+                                                                setReturnForm({
+                                                                    return_days: rule.return_days,
+                                                                    conditions: rule.conditions
+                                                                });
+                                                            }}
                                                         >
-                                                            <Pencil size={16} />
+                                                            <Pencil size={14} />
+                                                            Edit
                                                         </button>
-
-                                                        <button
-                                                            className="rules-delete-btn"
-                                                            onClick={() => deleteReturnRule(rule.id)}
-                                                            title="Delete"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        {confirmDeleteReturn === rule.id ? (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-danger-solid btn-sm"
+                                                                    onClick={() => deleteReturn(rule.id)}
+                                                                >
+                                                                    Confirm
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-secondary btn-sm"
+                                                                    onClick={() => setConfirmDeleteReturn(null)}
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-danger btn-sm"
+                                                                onClick={() => setConfirmDeleteReturn(rule.id)}
+                                                            >
+                                                                <Trash2 size={14} />
+                                                                Delete
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -575,12 +526,10 @@ function Rules() {
                                 </tbody>
                             </table>
                         </div>
-
                     </section>
                 </>
             )}
-
-        </div>
+        </MerchantLayout>
     );
 }
 

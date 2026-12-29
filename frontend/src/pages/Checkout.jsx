@@ -1,15 +1,26 @@
-
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, ShoppingBag, CheckCircle } from "lucide-react";
+import {
+    ArrowLeft,
+    CheckCircle2,
+    ShieldCheck,
+    ShoppingBag,
+    Package
+} from "lucide-react";
 import api from "../services/api";
+import { readCart, clearCart, formatCurrency } from "../utils/cart";
+import ShopNavbar from "../components/ShopNavbar";
+import ShopFooter from "../components/ShopFooter";
+import FeedbackBanner from "../components/FeedbackBanner";
+import StatusBadge from "../components/StatusBadge";
 
 function Checkout() {
     const navigate = useNavigate();
 
-    const [cart, setCart] = useState([]);
+    const [cart, setCart] = useState(() => readCart());
     const [loading, setLoading] = useState(false);
     const [order, setOrder] = useState(null);
+    const [error, setError] = useState("");
 
     const [formData, setFormData] = useState({
         customer_name: "",
@@ -19,17 +30,8 @@ function Checkout() {
         pin_code: ""
     });
 
-    useEffect(() => {
-        const savedCart = JSON.parse(
-            localStorage.getItem("shopsherpa_cart") || "[]"
-        );
-
-        setCart(savedCart);
-    }, []);
-
     const totalAmount = cart.reduce(
-        (total, item) =>
-            total + Number(item.price) * item.quantity,
+        (total, item) => total + Number(item.price) * item.quantity,
         0
     );
 
@@ -42,9 +44,10 @@ function Checkout() {
 
     const handlePlaceOrder = async (e) => {
         e.preventDefault();
+        setError("");
 
         if (cart.length === 0) {
-            alert("Your cart is empty.");
+            setError("Your cart is empty.");
             return;
         }
 
@@ -60,182 +63,259 @@ function Checkout() {
             });
 
             setOrder(response.data);
-
-            localStorage.removeItem("shopsherpa_cart");
+            clearCart();
             setCart([]);
-
-        } catch (error) {
-            alert(
-                error.response?.data?.error ||
-                "Unable to place order. Please try again."
+        } catch (err) {
+            setError(
+                err.response?.data?.error ||
+                "Unable to place order. Please review your details and try again."
             );
         } finally {
             setLoading(false);
         }
     };
 
-    if (order) {
-        return (
-            <div className="customer-search-page">
-                <div className="customer-cart-page">
-                    <div style={{ textAlign: "center", padding: "40px" }}>
-                        <CheckCircle
-                            size={65}
-                            color="green"
-                        />
-
-                        <h1>Order Placed Successfully!</h1>
-
-                        <p>Thank you for shopping with ShopSherpa.</p>
-
-                        <h2>Order ID: #{order.order_id}</h2>
-
-                        <h2>
-                            Total Amount: ₹
-                            {Number(order.total_amount).toLocaleString("en-IN")}
-                        </h2>
-
-                        <p>Status: {order.status}</p>
-
-                        <button onClick={() => navigate("/shop")}>
-                            Continue Shopping
-                        </button>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
     return (
-        <div className="customer-search-page">
+        <div className="shop-shell">
+            <ShopNavbar />
 
-            <button
-                className="customer-back-button"
-                onClick={() => navigate("/shop/cart")}
-            >
-                <ArrowLeft size={18} />
-                Back to Cart
-            </button>
+            <main className="shop-container">
+                {order ? (
+                    <div className="checkout-success-card">
+                        <div className="success-circle">
+                            <CheckCircle2 size={38} />
+                        </div>
+                        <StatusBadge status={order.status} />
+                        <h1 style={{ fontSize: 28 }}>Order Placed Successfully!</h1>
+                        <p style={{ color: "var(--text-muted)" }}>
+                            Thank you for shopping with ShopSherpa. Use your checkout email on{" "}
+                            <strong>My Orders</strong> to track live per-item progress.
+                        </p>
 
-            <div className="customer-cart-page">
-
-                <h1>
-                    <ShoppingBag size={28} />
-                    Checkout
-                </h1>
-
-                {cart.length === 0 ? (
-                    <div className="customer-cart-empty">
-                        <h2>Your cart is empty</h2>
-
-                        <button onClick={() => navigate("/shop")}>
-                            Continue Shopping
-                        </button>
-                    </div>
-                ) : (
-                    <div className="customer-cart-content">
-
-                        <form
-                            className="customer-cart-summary"
-                            onSubmit={handlePlaceOrder}
+                        <div
+                            style={{
+                                width: "100%",
+                                background: "var(--bg)",
+                                border: "1px solid var(--border)",
+                                borderRadius: "var(--radius-md)",
+                                padding: 18,
+                                margin: "8px 0"
+                            }}
                         >
-
-                            <h2>Delivery Details</h2>
-
-                            <input
-                                type="text"
-                                name="customer_name"
-                                placeholder="Full Name"
-                                value={formData.customer_name}
-                                onChange={handleChange}
-                                maxLength={150}
-                                required
-                            />
-
-                            <input
-                                type="email"
-                                name="customer_email"
-                                placeholder="Email Address"
-                                value={formData.customer_email}
-                                onChange={handleChange}
-                                maxLength={150}
-                                required
-                            />
-
-                            <input
-                                type="tel"
-                                name="customer_phone"
-                                placeholder="Phone Number"
-                                value={formData.customer_phone}
-                                onChange={handleChange}
-                                maxLength={15}
-                                required
-                            />
-
-                            <textarea
-                                name="delivery_address"
-                                placeholder="Complete Delivery Address"
-                                value={formData.delivery_address}
-                                onChange={handleChange}
-                                required
-                            />
-
-                            <input
-                                type="text"
-                                name="pin_code"
-                                placeholder="6-digit PIN Code"
-                                value={formData.pin_code}
-                                onChange={(e) => {
-                                    const value = e.target.value;
-
-                                    if (/^\d{0,6}$/.test(value)) {
-                                        setFormData({
-                                            ...formData,
-                                            pin_code: value
-                                        });
-                                    }
-                                }}
-                                maxLength={6}
-                                required
-                            />
-
-                            <button
-                                type="submit"
-                                disabled={loading}
-                            >
-                                {loading
-                                    ? "Placing Order..."
-                                    : "Place Order"}
-                            </button>
-
-                        </form>
-
-                        <div className="customer-cart-summary">
-
-                            <h2>Order Summary</h2>
-
-                            {cart.map((item) => (
-                                <p key={item.id}>
-                                    {item.name} × {item.quantity}
-                                    <br />
-                                    ₹
-                                    {(
-                                        Number(item.price) * item.quantity
-                                    ).toLocaleString("en-IN")}
-                                </p>
-                            ))}
-
-                            <h3>
-                                Total: ₹
-                                {totalAmount.toLocaleString("en-IN")}
-                            </h3>
-
+                            <div className="detail-row">
+                                <strong>Order ID</strong>
+                                <span className="tabular">#{order.order_id}</span>
+                            </div>
+                            <div className="detail-row">
+                                <strong>Total Paid</strong>
+                                <span className="tabular">{formatCurrency(order.total_amount)}</span>
+                            </div>
                         </div>
 
+                        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-lg"
+                                onClick={() => navigate("/shop/orders")}
+                            >
+                                <Package size={17} />
+                                Track My Order
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-lg"
+                                onClick={() => navigate("/shop")}
+                            >
+                                Continue Shopping
+                            </button>
+                        </div>
                     </div>
-                )}
+                ) : (
+                    <>
+                        <div className="page-head">
+                            <div>
+                                <h1>Checkout</h1>
+                                <p>Enter your delivery details to complete your order.</p>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                onClick={() => navigate("/shop/cart")}
+                            >
+                                <ArrowLeft size={16} />
+                                Back to Cart
+                            </button>
+                        </div>
 
-            </div>
+                        {error && (
+                            <FeedbackBanner
+                                type="error"
+                                message={error}
+                                onDismiss={() => setError("")}
+                            />
+                        )}
+
+                        {cart.length === 0 ? (
+                            <div className="empty-state-card">
+                                <div className="empty-state-icon">
+                                    <ShoppingBag size={28} />
+                                </div>
+                                <h2>Your cart is empty</h2>
+                                <p>Add products to your cart before checking out.</p>
+                                <button
+                                    type="button"
+                                    className="btn btn-primary"
+                                    onClick={() => navigate("/shop")}
+                                >
+                                    Browse Store
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="two-col-layout">
+                                <form className="card card-pad" onSubmit={handlePlaceOrder}>
+                                    <div className="card-header">
+                                        <div>
+                                            <h2>Delivery Information</h2>
+                                            <p>We’ll link this order to your email for OTP tracking.</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="form-grid-2">
+                                        <div className="form-group span-2">
+                                            <label className="form-label" htmlFor="customer_name">
+                                                Full Name
+                                            </label>
+                                            <input
+                                                id="customer_name"
+                                                type="text"
+                                                name="customer_name"
+                                                className="form-input"
+                                                placeholder="Enter your full name"
+                                                value={formData.customer_name}
+                                                onChange={handleChange}
+                                                maxLength={150}
+                                                required
+                                            />
+                                        </div>
+
+                                        <div className="form-group">
+                                            <label className="form-label" htmlFor="customer_email">
+                                                Email Address
+                                            </label>
+                                            <input
+                                                id="customer_email"
+                                                type="email"
+                                                name="customer_email"
+                                                className="form-input"
+                                                placeholder="you@example.com"
+                                                value={formData.customer_email}
+                                                onChange={handleChange}
+                                                maxLength={150}
+                                                required
+                                            />
+                                        </div>
+
+                                        <div className="form-group">
+                                            <label className="form-label" htmlFor="customer_phone">
+                                                Phone Number
+                                            </label>
+                                            <input
+                                                id="customer_phone"
+                                                type="tel"
+                                                name="customer_phone"
+                                                className="form-input"
+                                                placeholder="10-digit mobile number"
+                                                value={formData.customer_phone}
+                                                onChange={handleChange}
+                                                maxLength={15}
+                                                required
+                                            />
+                                        </div>
+
+                                        <div className="form-group span-2">
+                                            <label className="form-label" htmlFor="delivery_address">
+                                                Complete Delivery Address
+                                            </label>
+                                            <textarea
+                                                id="delivery_address"
+                                                name="delivery_address"
+                                                className="form-textarea"
+                                                placeholder="House/Flat no., street, landmark, city, state"
+                                                value={formData.delivery_address}
+                                                onChange={handleChange}
+                                                required
+                                            />
+                                        </div>
+
+                                        <div className="form-group">
+                                            <label className="form-label" htmlFor="pin_code">
+                                                6-Digit PIN Code
+                                            </label>
+                                            <input
+                                                id="pin_code"
+                                                type="text"
+                                                name="pin_code"
+                                                className="form-input tabular"
+                                                placeholder="e.g. 400001"
+                                                value={formData.pin_code}
+                                                onChange={(e) => {
+                                                    const value = e.target.value;
+                                                    if (/^\d{0,6}$/.test(value)) {
+                                                        setFormData({
+                                                            ...formData,
+                                                            pin_code: value
+                                                        });
+                                                    }
+                                                }}
+                                                maxLength={6}
+                                                required
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        type="submit"
+                                        className="btn btn-primary btn-lg btn-block"
+                                        style={{ marginTop: 22 }}
+                                        disabled={loading}
+                                    >
+                                        <ShieldCheck size={18} />
+                                        {loading
+                                            ? "Placing Order..."
+                                            : `Place Order • ${formatCurrency(totalAmount)}`}
+                                    </button>
+                                </form>
+
+                                <aside className="summary-card">
+                                    <h2 style={{ fontSize: 20, marginBottom: 14 }}>Order Summary</h2>
+
+                                    {cart.map((item) => (
+                                        <div className="summary-row" key={item.id}>
+                                            <span style={{ minWidth: 0 }}>
+                                                <strong style={{ color: "var(--text)" }}>
+                                                    {item.name}
+                                                </strong>
+                                                <br />
+                                                <small>Qty: {item.quantity}</small>
+                                            </span>
+                                            <span className="tabular" style={{ fontWeight: 600 }}>
+                                                {formatCurrency(Number(item.price) * item.quantity)}
+                                            </span>
+                                        </div>
+                                    ))}
+
+                                    <div className="summary-total">
+                                        <span>Total</span>
+                                        <span className="tabular">{formatCurrency(totalAmount)}</span>
+                                    </div>
+                                </aside>
+                            </div>
+                        )}
+                    </>
+                )}
+            </main>
+
+            <ShopFooter />
         </div>
     );
 }

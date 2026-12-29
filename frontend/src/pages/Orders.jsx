@@ -1,187 +1,214 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw, ShoppingBag } from "lucide-react";
 import api from "../services/api";
+import { formatCurrency, formatStatusLabel } from "../utils/cart";
+import MerchantLayout from "../components/MerchantLayout";
+import StatusBadge from "../components/StatusBadge";
+import FeedbackBanner from "../components/FeedbackBanner";
+
+const STATUS_OPTIONS = [
+    "confirmed",
+    "processing",
+    "shipped",
+    "out_for_delivery",
+    "delivered",
+    "cancelled"
+];
 
 function Orders() {
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [message, setMessage] = useState("");
+    const [updatingId, setUpdatingId] = useState(null);
+    const [feedback, setFeedback] = useState(null);
 
-    const statuses = [
-        "confirmed",
-        "processing",
-        "shipped",
-        "out_for_delivery",
-        "delivered",
-        "cancelled"
-    ];
-
-    const fetchOrders = async () => {
+    const fetchOrders = useCallback(async () => {
         try {
             setLoading(true);
-            setMessage("");
-
             const response = await api.get("/merchants/orders");
             setOrders(response.data.orders || []);
-
         } catch (error) {
-            setMessage(
-                error.response?.data?.error ||
-                "Unable to fetch orders"
-            );
+            setFeedback({
+                type: "error",
+                message: error.response?.data?.error || "Unable to fetch orders."
+            });
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
-        fetchOrders();
+        let active = true;
+        api.get("/merchants/orders")
+            .then((res) => {
+                if (active) setOrders(res.data.orders || []);
+            })
+            .catch((error) => {
+                if (active) {
+                    setFeedback({
+                        type: "error",
+                        message: error.response?.data?.error || "Unable to fetch orders."
+                    });
+                }
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
     }, []);
 
     const updateStatus = async (itemId, status) => {
         try {
-            await api.put(
-                `/merchants/orders/${itemId}/status`,
-                { status }
-            );
+            setUpdatingId(itemId);
+            setFeedback(null);
 
-            setOrders((previousOrders) =>
-                previousOrders.map((order) =>
-                    order.order_item_id === itemId
-                        ? { ...order, status }
-                        : order
+            await api.put(`/merchants/orders/${itemId}/status`, { status });
+
+            setOrders((previous) =>
+                previous.map((order) =>
+                    order.order_item_id === itemId ? { ...order, status } : order
                 )
             );
 
-            setMessage("Order status updated successfully!");
-
+            setFeedback({
+                type: "success",
+                message: `Order item updated to ${formatStatusLabel(status)}.`
+            });
         } catch (error) {
-            setMessage(
-                error.response?.data?.error ||
-                "Unable to update order status"
-            );
+            setFeedback({
+                type: "error",
+                message: error.response?.data?.error || "Unable to update order status."
+            });
+        } finally {
+            setUpdatingId(null);
         }
     };
 
-    const formatStatus = (status) => {
-        return status
-            ?.replaceAll("_", " ")
-            .replace(/\b\w/g, (char) => char.toUpperCase());
-    };
-
     return (
-        <div style={{
-            maxWidth: "1100px",
-            margin: "40px auto",
-            padding: "20px"
-        }}>
+        <MerchantLayout>
+            <div className="page-head">
+                <div>
+                    <h1>Merchant Orders</h1>
+                    <p>Manage fulfillment status for every ordered item in your store.</p>
+                </div>
+                <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={fetchOrders}
+                    disabled={loading}
+                >
+                    <RefreshCw size={16} />
+                    Refresh Orders
+                </button>
+            </div>
 
-            <h1>Merchant Orders</h1>
-            <p>Manage and track your customer orders.</p>
-
-            <button onClick={fetchOrders}>
-                Refresh Orders
-            </button>
-
-            {message && (
-                <p style={{ marginTop: "15px" }}>
-                    {message}
-                </p>
+            {feedback && (
+                <FeedbackBanner
+                    type={feedback.type}
+                    message={feedback.message}
+                    onDismiss={() => setFeedback(null)}
+                />
             )}
 
-            {loading ? (
-                <p>Loading orders...</p>
-            ) : orders.length === 0 ? (
-                <p>No orders found.</p>
-            ) : (
-                orders.map((order) => (
-                    <div
-                        key={order.order_item_id}
-                        style={{
-                            border: "1px solid #ddd",
-                            borderRadius: "10px",
-                            padding: "20px",
-                            marginTop: "20px",
-                            background: "#fff"
-                        }}
-                    >
-                        <h3>Order #{order.order_id}</h3>
-
-                        <p>
-                            <strong>Customer:</strong>{" "}
-                            {order.customer_name}
-                        </p>
-
-                        <p>
-                            <strong>Email:</strong>{" "}
-                            {order.customer_email}
-                        </p>
-
-                        <p>
-                            <strong>Product:</strong>{" "}
-                            {order.product_name}
-                        </p>
-
-                        <p>
-                            <strong>Quantity:</strong>{" "}
-                            {order.quantity}
-                        </p>
-
-                        <p>
-                            <strong>Subtotal:</strong>{" "}
-                            ₹{order.subtotal}
-                        </p>
-
-                        <p>
-                            <strong>Order Date:</strong>{" "}
-                            {order.created_at
-                                ? new Date(
-                                    order.created_at
-                                ).toLocaleString()
-                                : "N/A"}
-                        </p>
-
-                        <p>
-                            <strong>Current Status:</strong>{" "}
-                            {formatStatus(order.status)}
-                        </p>
-
-                        <label>
-                            Update Order Status:
-                        </label>
-
-                        <select
-                            value={order.status}
-                            onChange={(e) =>
-                                updateStatus(
-                                    order.order_item_id,
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                display: "block",
-                                padding: "10px",
-                                marginTop: "8px",
-                                minWidth: "200px"
-                            }}
-                        >
-                            <option value="placed">
-                                Placed
-                            </option>
-
-                            {statuses.map((status) => (
-                                <option
-                                    key={status}
-                                    value={status}
-                                >
-                                    {formatStatus(status)}
-                                </option>
-                            ))}
-                        </select>
+            <section className="card card-pad">
+                {loading ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                        {Array.from({ length: 4 }).map((_, i) => (
+                            <div key={i} className="skeleton" style={{ height: 54 }} />
+                        ))}
                     </div>
-                ))
-            )}
-        </div>
+                ) : orders.length === 0 ? (
+                    <div className="empty-state-card">
+                        <div className="empty-state-icon">
+                            <ShoppingBag size={28} />
+                        </div>
+                        <h3>No orders received yet</h3>
+                        <p>When customers place orders for your products, they’ll appear here.</p>
+                    </div>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Order</th>
+                                    <th>Customer</th>
+                                    <th>Product</th>
+                                    <th>Subtotal</th>
+                                    <th>Status</th>
+                                    <th>Update Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {orders.map((order) => {
+                                    const isTerminal =
+                                        order.status === "delivered" ||
+                                        order.status === "cancelled";
+
+                                    return (
+                                        <tr key={order.order_item_id}>
+                                            <td>
+                                                <span className="cell-primary tabular">
+                                                    #{order.order_id}
+                                                </span>
+                                                <span className="cell-sub">
+                                                    {order.created_at
+                                                        ? new Date(order.created_at).toLocaleDateString()
+                                                        : "N/A"}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <span className="cell-primary">
+                                                    {order.customer_name}
+                                                </span>
+                                                <span className="cell-sub">
+                                                    {order.customer_email}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <span className="cell-primary">
+                                                    {order.product_name}
+                                                </span>
+                                                <span className="cell-sub tabular">
+                                                    Qty: {order.quantity}
+                                                </span>
+                                            </td>
+                                            <td className="tabular" style={{ fontWeight: 700 }}>
+                                                {formatCurrency(order.subtotal)}
+                                            </td>
+                                            <td>
+                                                <StatusBadge status={order.status} />
+                                            </td>
+                                            <td>
+                                                <select
+                                                    className="form-select"
+                                                    style={{ minWidth: 165, padding: "7px 10px" }}
+                                                    value={order.status}
+                                                    disabled={isTerminal || updatingId === order.order_item_id}
+                                                    onChange={(e) =>
+                                                        updateStatus(
+                                                            order.order_item_id,
+                                                            e.target.value
+                                                        )
+                                                    }
+                                                >
+                                                    <option value="placed">Placed</option>
+                                                    {STATUS_OPTIONS.map((status) => (
+                                                        <option key={status} value={status}>
+                                                            {formatStatusLabel(status)}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+        </MerchantLayout>
     );
 }
 
