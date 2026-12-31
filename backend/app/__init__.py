@@ -13,20 +13,14 @@ load_dotenv()
 def create_app():
     app = Flask(__name__)
 
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
-        "DATABASE_URL"
-    )
-
+    app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL")
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY")
 
-    app.config["JWT_SECRET_KEY"] = os.getenv(
-        "JWT_SECRET_KEY"
-    )
-        # Gmail SMTP Configuration
+    # Gmail SMTP Configuration
     app.config["MAIL_SERVER"] = "smtp.gmail.com"
     app.config["MAIL_PORT"] = 587
     app.config["MAIL_USE_TLS"] = True
-
     app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
     app.config["MAIL_APP_PASSWORD"] = os.getenv("MAIL_APP_PASSWORD")
 
@@ -37,12 +31,20 @@ def create_app():
 
     bcrypt.init_app(app)
 
+    # CORS Configuration
     CORS(
         app,
-        origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173"
-        ]
+        resources={
+            r"/api/*": {
+                "origins": [
+                    "http://localhost:5173",
+                    "http://127.0.0.1:5173",
+                    "https://shop-sherpa-a8oaqqmik-muskan-2425.vercel.app",
+                    "https://shop-sherpa-62ps4mt61-muskan-2425.vercel.app"
+                ]
+            }
+        },
+        supports_credentials=True
     )
 
     @app.route("/")
@@ -54,49 +56,27 @@ def create_app():
 
     # Merchant Routes
     from app.routes.merchant import merchant_bp
-
-    app.register_blueprint(
-        merchant_bp,
-        url_prefix="/api/merchants"
-    )
+    app.register_blueprint(merchant_bp, url_prefix="/api/merchants")
 
     # Product Routes
     from app.routes.product import product_bp
-
-    app.register_blueprint(
-        product_bp,
-        url_prefix="/api/products"
-    )
+    app.register_blueprint(product_bp, url_prefix="/api/products")
 
     # Feed Routes
     from app.routes.feed import feed_bp
+    app.register_blueprint(feed_bp, url_prefix="/api/feeds")
 
-    app.register_blueprint(
-        feed_bp,
-        url_prefix="/api/feeds"
-    )
-        # Admin Routes
+    # Admin Routes
     from app.routes.admin import admin_bp
+    app.register_blueprint(admin_bp, url_prefix="/api/admin")
 
-    app.register_blueprint(
-        admin_bp,
-        url_prefix="/api/admin"
-    )
-        # Order Routes
+    # Order Routes
     from app.routes.order import order_bp
-
-    app.register_blueprint(
-        order_bp,
-        url_prefix="/api/orders"
-    )
+    app.register_blueprint(order_bp, url_prefix="/api/orders")
 
     # Delivery and Return Rules
     from app.routes.rules import rules_bp
-
-    app.register_blueprint(
-        rules_bp,
-        url_prefix="/api/rules"
-    )
+    app.register_blueprint(rules_bp, url_prefix="/api/rules")
 
     with app.app_context():
         db.create_all()
