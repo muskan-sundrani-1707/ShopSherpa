@@ -72,11 +72,11 @@ ShopSherpa Team
 
 # ---------------- REQUEST ORDER OTP ----------------
 
+
 @order_bp.route("/request-otp", methods=["POST"])
 def request_order_otp():
 
     data = request.get_json(silent=True) or {}
-
     email = _safe_str(data.get("email")).lower()
 
     if not email or len(email) > 150 or not EMAIL_REGEX.match(email):
@@ -84,30 +84,26 @@ def request_order_otp():
             "error": "Please enter a valid email address"
         }), 400
 
-    # Check whether this email has any previous orders (case-insensitive for legacy rows)
-    existing_order = Order.query.filter(
-        db.func.lower(Order.customer_email) == email
-    ).first()
-
-    # Generic response to avoid revealing registered emails
-    if not existing_order:
-        return jsonify({
-            "message": "If orders exist for this email, an OTP will be sent."
-        }), 200
-
     try:
+        # Check whether the email has a previous order
+        existing_order = Order.query.filter(
+            db.func.lower(Order.customer_email) == email
+        ).first()
+
+        if not existing_order:
+            return jsonify({
+                "message": "If orders exist for this email, an OTP will be sent."
+            }), 200
+
         # Generate secure 6-digit OTP
         otp = str(secrets.randbelow(900000) + 100000)
 
-        # Hash OTP before storing it
         otp_hash = hashlib.sha256(
             otp.encode()
         ).hexdigest()
 
-        # Remove previous OTP records for this email
-        CustomerOTP.query.filter_by(
-            email=email
-        ).delete()
+        # Remove previous OTP records
+        CustomerOTP.query.filter_by(email=email).delete()
 
         otp_record = CustomerOTP(
             email=email,
@@ -132,12 +128,13 @@ def request_order_otp():
     except Exception as e:
         db.session.rollback()
 
-        print("OTP email error:", str(e))
+        current_app.logger.exception(
+            "Customer OTP request failed"
+        )
 
         return jsonify({
             "error": "Unable to send verification email. Please try again."
         }), 500
-
 
 # ---------------- VERIFY ORDER OTP ----------------
 
