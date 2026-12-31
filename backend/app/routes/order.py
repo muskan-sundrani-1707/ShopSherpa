@@ -2,11 +2,14 @@
 from flask import Blueprint, request, jsonify, current_app
 from app.models import db, Order, OrderItem, Product, Merchant, CustomerOTP
 
+import hashlib
+import json
 import math
 import os
 import re
 import secrets
-import hashlib
+import urllib.error
+import urllib.request
 import resend
 
 from datetime import datetime, timedelta, timezone
@@ -30,42 +33,86 @@ def _utc_now_naive():
 
 # ---------------- SEND OTP EMAIL ----------------
 
-def send_otp_email(receiver_email, otp):
+def _build_otp_email_html(otp):
+    return f"""
+        <div style="font-family: Arial, sans-serif;">
+            <h2>ShopSherpa Email Verification</h2>
+            <p>Your email verification OTP is:</p>
+            <h1 style="letter-spacing: 5px;">{otp}</h1>
+            <p>This OTP is valid for 5 minutes.</p>
+            <p>Please do not share this OTP with anyone.</p>
+            <br>
+            <p>Regards,<br>ShopSherpa Team</p>
+        </div>
+    """
 
-    api_key = os.environ.get("RESEND_API_KEY")
 
-    if not api_key:
-        raise ValueError("RESEND_API_KEY is missing")
-
-    resend.api_key = api_key
-
-    sender_email = os.environ.get(
-        "RESEND_FROM_EMAIL",
-        "onboarding@resend.dev"
+def _send_via_brevo(receiver_email, subject, html_body, api_key):
+    sender_email = (
+        os.environ.get("BREVO_SENDER_EMAIL")
+        or os.environ.get("MAIL_USERNAME")
     )
+    if not sender_email:
+        raise ValueError("BREVO_SENDER_EMAIL is missing")
 
+    payload = {
+        "sender": {
+            "name": os.environ.get("BREVO_SENDER_NAME", "ShopSherpa"),
+            "email": sender_email,
+        },
+        "to": [{"email": receiver_email}],
+        "subject": subject,
+        "htmlContent": html_body,
+    }
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "content-type": "application/json",
+            "api-key": api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status >= 400:
+                raise RuntimeError(f"Brevo API error: HTTP {resp.status}")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Brevo API error ({exc.code}): {err_body}") from exc
+
+    current_app.logger.info("OTP email submitted to Brevo successfully")
+
+
+def _send_via_resend(receiver_email, subject, html_body, api_key):
+    resend.api_key = api_key
+    sender_email = os.environ.get("RESEND_FROM_EMAIL", "onboarding@resend.dev")
     params = {
         "from": sender_email,
         "to": [receiver_email],
-        "subject": "ShopSherpa - Email Verification OTP",
-        "html": f"""
-            <div style="font-family: Arial, sans-serif;">
-                <h2>ShopSherpa Email Verification</h2>
-                <p>Your email verification OTP is:</p>
-                <h1 style="letter-spacing: 5px;">{otp}</h1>
-                <p>This OTP is valid for 5 minutes.</p>
-                <p>Please do not share this OTP with anyone.</p>
-                <br>
-                <p>Regards,<br>ShopSherpa Team</p>
-            </div>
-        """
+        "subject": subject,
+        "html": html_body,
     }
+    resend.Emails.send(params)
+    current_app.logger.info("OTP email submitted to Resend successfully")
 
-    response = resend.Emails.send(params)
 
-    current_app.logger.info(
-        "OTP email submitted to Resend successfully"
-    )
+def send_otp_email(receiver_email, otp):
+    subject = "ShopSherpa - Email Verification OTP"
+    html_body = _build_otp_email_html(otp)
+
+    brevo_api_key = os.environ.get("BREVO_API_KEY")
+    if brevo_api_key:
+        _send_via_brevo(receiver_email, subject, html_body, brevo_api_key)
+        return
+
+    resend_api_key = os.environ.get("RESEND_API_KEY")
+    if resend_api_key:
+        _send_via_resend(receiver_email, subject, html_body, resend_api_key)
+        return
+
+    raise ValueError("Email provider not configured (set BREVO_API_KEY or RESEND_API_KEY)")
 
 
 # ---------------- REQUEST ORDER OTP ----------------

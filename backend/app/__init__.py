@@ -1,5 +1,6 @@
 
 import os
+import re
 
 from flask import Flask
 from flask_cors import CORS
@@ -48,9 +49,7 @@ def create_app():
                     "http://localhost:5173",
                     "http://127.0.0.1:5173",
                     "https://shop-sherpa.vercel.app",
-                    "https://shop-sherpa-a8oaqqmik-muskan-2425.vercel.app",
-                    "https://shop-sherpa-62ps4mt61-muskan-2425.vercel.app",
-                    "https://shop-sherpa-git-main-muskan-2425.vercel.app"
+                    re.compile(r"^https://shop-sherpa.*\.vercel\.app$"),
                 ]
             }
         },
