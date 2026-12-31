@@ -83,5 +83,29 @@ def create_app():
 
     with app.app_context():
         db.create_all()
+        _sync_postgres_sequences(app)
 
     return app
+
+
+def _sync_postgres_sequences(app):
+    """Sync PostgreSQL ID sequences so inserts succeed after dump/restore."""
+    if db.engine.dialect.name != "postgresql":
+        return
+
+    try:
+        with db.engine.begin() as conn:
+            for table_name in db.metadata.tables:
+                seq_name = conn.execute(
+                    db.text("SELECT pg_get_serial_sequence(:tbl, 'id')"),
+                    {"tbl": table_name},
+                ).scalar()
+                if seq_name:
+                    conn.execute(
+                        db.text(
+                            f"SELECT setval(:seq, COALESCE((SELECT MAX(id) FROM {table_name}), 0) + 1, false)"
+                        ),
+                        {"seq": seq_name},
+                    )
+    except Exception as exc:
+        app.logger.warning("Failed to sync PostgreSQL sequences: %s", exc)
