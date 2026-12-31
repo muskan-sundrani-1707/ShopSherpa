@@ -7,10 +7,9 @@ import os
 import re
 import secrets
 import hashlib
-import smtplib
+import resend
 
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 
@@ -33,41 +32,40 @@ def _utc_now_naive():
 
 def send_otp_email(receiver_email, otp):
 
-    sender_email = current_app.config.get("MAIL_USERNAME")
-    app_password = current_app.config.get("MAIL_APP_PASSWORD")
+    api_key = os.environ.get("RESEND_API_KEY")
 
-    if not sender_email or not app_password:
-        raise ValueError("Gmail configuration is missing")
+    if not api_key:
+        raise ValueError("RESEND_API_KEY is missing")
 
-    message = EmailMessage()
+    resend.api_key = api_key
 
-    message["Subject"] = "ShopSherpa - Email Verification OTP"
-    message["From"] = sender_email
-    message["To"] = receiver_email
+    sender_email = os.environ.get(
+        "RESEND_FROM_EMAIL",
+        "onboarding@resend.dev"
+    )
 
-    message.set_content(f"""
-Hello,
+    params = {
+        "from": sender_email,
+        "to": [receiver_email],
+        "subject": "ShopSherpa - Email Verification OTP",
+        "html": f"""
+            <div style="font-family: Arial, sans-serif;">
+                <h2>ShopSherpa Email Verification</h2>
+                <p>Your email verification OTP is:</p>
+                <h1 style="letter-spacing: 5px;">{otp}</h1>
+                <p>This OTP is valid for 5 minutes.</p>
+                <p>Please do not share this OTP with anyone.</p>
+                <br>
+                <p>Regards,<br>ShopSherpa Team</p>
+            </div>
+        """
+    }
 
-Your ShopSherpa email verification OTP is:
+    response = resend.Emails.send(params)
 
-{otp}
-
-This OTP is valid for 5 minutes.
-
-Please do not share this OTP with anyone.
-
-Regards,
-ShopSherpa Team
-""")
-
-    with smtplib.SMTP(
-        current_app.config["MAIL_SERVER"],
-        current_app.config["MAIL_PORT"]
-    ) as server:
-
-        server.starttls()
-        server.login(sender_email, app_password)
-        server.send_message(message)
+    current_app.logger.info(
+        "OTP email submitted to Resend successfully"
+    )
 
 
 # ---------------- REQUEST ORDER OTP ----------------
