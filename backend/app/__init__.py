@@ -1,9 +1,9 @@
 
 import os
+
 from flask import Flask
 from flask_cors import CORS
 from dotenv import load_dotenv
-
 from app.models import db, bcrypt, Product
 from flask_jwt_extended import JWTManager
 
@@ -11,9 +11,17 @@ load_dotenv()
 
 
 def create_app():
+
     app = Flask(__name__)
 
     app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL")
+
+    # Database connection pooling configuration
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+    }
+
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY")
 
